@@ -3,7 +3,9 @@
 //! Trace output can be compared with correct output from the official Flash Player.
 
 use crate::environment::NativeEnvironment;
-use crate::external_interface::tests::{external_interface_avm1, external_interface_avm2};
+use crate::external_interface::tests::{
+    external_interface_avm1, external_interface_avm2, external_object_references,
+};
 use anyhow::Context;
 use clap::Parser;
 use libtest_mimic::{Arguments, Trial};
@@ -93,6 +95,11 @@ fn main() {
     let env_clone = env.clone();
     runner.with_additional_test(Trial::test("external_interface_avm2", move || {
         external_interface_avm2(&*env_clone)
+    }));
+
+    let env_clone = env.clone();
+    runner.with_additional_test(Trial::test("external_object_references", move || {
+        external_object_references(&*env_clone)
     }));
 
     let conclusion = runner.run();

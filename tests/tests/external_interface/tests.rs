@@ -1,5 +1,5 @@
-use crate::external_interface::ExternalInterfaceTestProvider;
-use ruffle_core::external::Value as ExternalValue;
+use crate::external_interface::{ExternalInterfaceTestProvider, ObjectReferenceTestProvider, show};
+use ruffle_core::external::{ObjectReference, Value as ExternalValue};
 use ruffle_test_framework::environment::Environment;
 use ruffle_test_framework::options::TestOptions;
 use ruffle_test_framework::runner::TestStatus;
@@ -149,6 +149,67 @@ pub fn external_interface_avm2(
                 "After calling `callWith` with a complex payload: {result:?}",
             ));
         }
+    }
+
+    Ok(())
+}
+
+pub fn external_object_references(
+    environment: &impl Environment,
+) -> Result<(), libtest_mimic::Failed> {
+    let test = &Test::from_options(
+        TestOptions {
+            num_ticks: Some(2),
+            ..Default::default()
+        },
+        VfsPath::new(PhysicalFS::new(
+            "tests/swfs/avm2/external_object_references/",
+        )),
+        "external_object_references".to_string(),
+    )?;
+    let mut runner = test.create_test_runner(environment)?;
+    runner
+        .player()
+        .lock()
+        .unwrap()
+        .set_external_interface_provider(Some(Box::new(ObjectReferenceTestProvider)));
+
+    let mut first = true;
+
+    loop {
+        match runner.tick()? {
+            TestStatus::Continue => {}
+            TestStatus::Sleep(duration) => sleep(duration),
+            TestStatus::Finished => break,
+        }
+
+        if !runner.is_preloaded() || !std::mem::take(&mut first) {
+            continue;
+        }
+
+        runner
+            .player()
+            .lock()
+            .unwrap()
+            .mutate_with_update_context(|context| {
+                let movie = ObjectReference::document(context).unwrap();
+                let this = ExternalValue::Reference(movie.clone());
+
+                let result = movie.call(context, "note", ["between frames".into(), this.clone()]);
+                show(context, "note", result);
+
+                let ExternalValue::Reference(note) = movie.get(context, "note").unwrap() else {
+                    panic!("a method is an object");
+                };
+                let args = [ExternalValue::Null, vec!["bound".into(), this].into()];
+                let result = note.call(context, "apply", args);
+                show(context, "note as a function", result);
+
+                let result = movie.call(context, "throws", []);
+                show(context, "throws", result);
+                let result = movie.call(context, "missing", []);
+                show(context, "missing", result);
+            });
     }
 
     Ok(())

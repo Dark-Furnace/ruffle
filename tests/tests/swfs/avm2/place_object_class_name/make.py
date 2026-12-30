@@ -1,4 +1,4 @@
-"""Builds the movies of the tests place_object_class_name, import_assets/avm2_imports_avm2 and import_assets/avm2_imports_font.
+"""Builds the movies of the tests place_object_class_name, external_object_references, import_assets/avm2_imports_avm2 and import_assets/avm2_imports_font.
 
 Usage: make.py <playerglobal_import.abc from a build of ruffle_core>
 """
@@ -11,6 +11,7 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 IMPORTS = HERE.parents[1] / 'import_assets/avm2_imports_avm2'
 FONT = HERE.parents[1] / 'import_assets/avm2_imports_font'
+REFERENCES = HERE.parent / 'external_object_references'
 ASC = HERE.parents[4] / 'tools/asc/asc.jar'
 GLOBALS = pathlib.Path(sys.argv[1]).resolve()
 END, SHOW_FRAME = b'\0\0', b'\x40\0'
@@ -101,3 +102,5 @@ movie(IMPORTS / 'test.swf', 1, imports('first.swf'),
 movie(FONT / 'font.swf', 1, font(1, 'Synthetic'), abc(FONT, 'ImportedFont'), symbols(ImportedFont=1), SHOW_FRAME)
 movie(FONT / 'test.swf', 1, imports('font.swf'), edit_text(1, 'ImportedFont', 20, 'AAA'),
       abc(FONT, 'Test'), symbols(Test=0), place_character(1, 1, 'field'), SHOW_FRAME)
+
+movie(REFERENCES / 'test.swf', 1, abc(REFERENCES, 'Slots', 'Test'), symbols(Test=0), SHOW_FRAME)

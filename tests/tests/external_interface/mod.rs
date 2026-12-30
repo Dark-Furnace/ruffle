@@ -1,5 +1,5 @@
 use ruffle_core::context::UpdateContext;
-use ruffle_core::external::ExternalInterfaceProvider;
+use ruffle_core::external::{ExternalInterfaceProvider, HostFunction};
 use ruffle_core::external::{Value as ExternalValue, Value};
 
 pub mod tests;
@@ -55,5 +55,76 @@ impl ExternalInterfaceProvider for ExternalInterfaceTestProvider {
 
     fn get_id(&self) -> Option<String> {
         None
+    }
+}
+
+/// A host that fills the fields of an object which the movie registers.
+pub struct ObjectReferenceTestProvider;
+
+fn show(context: &UpdateContext<'_>, what: &str, value: impl std::fmt::Debug) {
+    context.avm_trace(&format!("[host] {what}: {value:?}"));
+}
+
+impl ExternalInterfaceProvider for ObjectReferenceTestProvider {
+    fn call_method(
+        &self,
+        context: &mut UpdateContext<'_>,
+        name: &str,
+        args: &[ExternalValue],
+    ) -> ExternalValue {
+        show(context, name, args);
+        let [Value::Reference(slots), Value::List(list)] = args else {
+            return Value::Null;
+        };
+
+        let class = slots.class_name(context);
+        show(context, "class", class);
+        let known = ["add", "unknown", "hidden", "missing"].map(|n| slots.has(context, n));
+        show(context, "has add, unknown, hidden, missing", known);
+
+        let add = HostFunction::new(|context, args| {
+            show(context, "add", args);
+            match args {
+                [Value::Number(a), Value::Number(b)] => Ok((a + b).into()),
+                _ => Err("two numbers expected".into()),
+            }
+        });
+        let result = slots.set(context, "add", Value::Function(add));
+        show(context, "set add", result);
+
+        let fail = HostFunction::new(|context, args| {
+            let [Value::Reference(movie)] = args else {
+                return Err("one object expected".into());
+            };
+            let result = movie.call(context, "note", ["nested".into(), args[0].clone()]);
+            show(context, "note during a call", result);
+            Err("refused by the host".into())
+        });
+        let result = slots.set(context, "fail", Value::Function(fail));
+        show(context, "set fail", result);
+
+        for (name, value) in [("count", "7"), ("missing", "7"), ("hidden", "7")] {
+            let result = slots.set(context, name, value.into());
+            show(context, &format!("set {name}"), result);
+        }
+        let result = slots.get(context, "count");
+        show(context, "get count", result);
+
+        // The same object can arrive twice, and be found again.
+        let Value::Reference(movie) = &list[0] else {
+            return Value::Null;
+        };
+        show(context, "slots is the movie", slots == movie);
+        args[0].clone()
+    }
+
+    fn on_callback_available(&self, _name: &str) {}
+
+    fn get_id(&self) -> Option<String> {
+        None
+    }
+
+    fn uses_object_references(&self) -> bool {
+        true
     }
 }

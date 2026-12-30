@@ -1,0 +1,24 @@
+[host] register: [Reference(ObjectReference), List([Reference(ObjectReference), Number(1.0)])]
+[host] class: "Slots"
+[host] has add, unknown, hidden, missing: [true, true, false, false]
+[host] set add: Ok(())
+[host] set fail: Ok(())
+[host] set count: Ok(())
+[host] set missing: Err("ReferenceError: Error #1056: Cannot create property missing on Slots.")
+[host] set hidden: Err("ReferenceError: Error #1056: Cannot create property hidden on Slots.")
+[host] get count: Ok(Number(7.0))
+[host] slots is the movie: false
+returned the same object: true
+add replaced: true, is Function: true
+[host] add: [Number(1.0), Number(2.5)]
+add(1, 2.5): 3.5
+[host] add: [Number(3.0), Number(4.0)]
+add.apply: 7
+unknown: placeholder
+count: 7
+[host] note during a call: Ok(String("nested true 1"))
+caught Error: refused by the host, log nested
+[host] note: Ok(String("between frames true 2"))
+[host] note as a function: Ok(String("bound true 3"))
+[host] throws: Err("ArgumentError: from the movie")
+[host] missing: Err("ReferenceError: Error #1069: Property missing not found on Test and there is no default value.")
