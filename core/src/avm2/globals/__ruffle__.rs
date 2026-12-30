@@ -7,6 +7,8 @@ use crate::string::WStr;
 use crate::stub::Stub;
 use std::borrow::Cow;
 
+pub mod host_function;
+
 pub fn stub_method<'gc>(
     activation: &mut Activation<'_, 'gc>,
     _this: Value<'gc>,

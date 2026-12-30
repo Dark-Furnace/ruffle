@@ -586,6 +586,26 @@ impl<'gc> VTable<'gc> {
         *entry
     }
 
+    /// Binds a method to a receiver without remembering the result.
+    ///
+    /// `get_or_init_bound_method` returns the same function each time, as ActionScript
+    /// expects, but keeps the function and its receiver alive for as long as the class.
+    pub fn make_bound_method(
+        self,
+        context: &mut UpdateContext<'gc>,
+        receiver: Value<'gc>,
+        disp_id: usize,
+    ) -> FunctionObject<'gc> {
+        let full_method = self.get_full_method(disp_id).expect("Valid disp id passed");
+        FunctionObject::from_method(
+            context,
+            full_method.method,
+            full_method.scope(),
+            Some(receiver),
+            full_method.super_class_obj,
+        )
+    }
+
     pub fn public_properties(self) -> impl Iterator<Item = (AvmString<'gc>, Property)> {
         self.resolved_traits()
             .iter()

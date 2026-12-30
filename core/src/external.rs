@@ -15,10 +15,15 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+mod reference;
+
+pub use reference::{HostFunction, ObjectReference};
+
 /// An intermediate format of representing shared data between ActionScript and elsewhere.
 ///
 /// Regardless of the capabilities of both sides, all data will be translated to this potentially
 /// lossy format. Any recursion or additional metadata in ActionScript will not be translated.
+/// The exceptions are [`Value::Reference`] and [`Value::Function`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Undefined,
@@ -28,6 +33,10 @@ pub enum Value {
     String(String),
     Object(BTreeMap<String, Value>),
     List(Vec<Value>),
+    /// An AVM2 object itself. See [`ExternalInterfaceProvider::uses_object_references`].
+    Reference(ObjectReference),
+    /// A function of the host. AVM2 receives it as a `Function`, AVM1 as null.
+    Function(HostFunction),
 }
 
 impl From<AvmString<'_>> for Value {
@@ -187,6 +196,10 @@ impl Value {
                         .map(|value| value.to_owned().into_avm1(activation)),
                 )
                 .into(),
+            Value::Reference(_) | Value::Function(_) => {
+                tracing::warn!("AVM1 can't receive object references or host functions");
+                Avm1Value::Null
+            }
         }
     }
 
@@ -212,6 +225,12 @@ impl Value {
                         })
                         .collect::<Result<Vec<Value>, Avm2Error>>()?;
                     Value::List(values)
+                } else if activation
+                    .context
+                    .external_interface
+                    .uses_object_references()
+                {
+                    Value::Reference(ObjectReference::new(activation.context, obj))
                 } else if obj.as_script_object().is_some() {
                     let mut values = BTreeMap::new();
 
@@ -261,6 +280,8 @@ impl Value {
 
                 Avm2ArrayObject::from_slice(context, &values).into()
             }
+            Value::Reference(reference) => reference.fetch(context).into(),
+            Value::Function(function) => function.into_avm2(context),
         }
     }
 }
@@ -358,6 +379,16 @@ pub trait ExternalInterfaceProvider {
     fn on_callback_available(&self, name: &str);
 
     fn get_id(&self) -> Option<String>;
+
+    /// Whether AVM2 objects reach the host as [`Value::Reference`] instead of a copy.
+    ///
+    /// The host can then read, change and call the movie's own objects. This is meant for
+    /// programs that embed Ruffle to play the interface of an application. Flash Player
+    /// passes copies. Arrays are always passed as a [`Value::List`], in which each object
+    /// is a reference.
+    fn uses_object_references(&self) -> bool {
+        false
+    }
 }
 
 pub struct NullExternalInterfaceProvider;
@@ -410,6 +441,12 @@ impl<'gc> ExternalInterface<'gc> {
         } else {
             Value::Undefined
         }
+    }
+
+    pub fn uses_object_references(&self) -> bool {
+        self.provider
+            .as_ref()
+            .is_some_and(|provider| provider.uses_object_references())
     }
 
     pub fn available(&self) -> bool {

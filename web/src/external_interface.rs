@@ -127,5 +127,7 @@ pub fn external_to_js_value(external: ExternalValue) -> JsValue {
             }
             array.into()
         }
+        // `JavascriptInterface` doesn't ask for references, and never makes functions.
+        Value::Reference(_) | Value::Function(_) => JsValue::NULL,
     }
 }

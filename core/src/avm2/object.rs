@@ -46,6 +46,7 @@ mod file_reference_object;
 mod font_description_object;
 mod font_object;
 mod function_object;
+mod host_function_object;
 mod index_buffer_3d_object;
 mod loaderinfo_object;
 mod local_connection_object;
@@ -119,6 +120,7 @@ pub use crate::avm2::object::font_description_object::{
 };
 pub use crate::avm2::object::font_object::{FontObject, FontObjectWeak, font_allocator};
 pub use crate::avm2::object::function_object::{FunctionObject, FunctionObjectWeak};
+pub use crate::avm2::object::host_function_object::{HostFunctionObject, HostFunctionObjectWeak};
 pub use crate::avm2::object::index_buffer_3d_object::{
     IndexBuffer3DObject, IndexBuffer3DObjectWeak,
 };
@@ -256,6 +258,7 @@ use crate::font::Font;
         WorkerDomainObject(WorkerDomainObject<'gc>),
         MessageChannelObject(MessageChannelObject<'gc>),
         SecurityDomainObject(SecurityDomainObject<'gc>),
+        HostFunctionObject(HostFunctionObject<'gc>),
         Matrix3DObject(Matrix3DObject<'gc>),
         CollatorObject(CollatorObject<'gc>),
         TimerObject(TimerObject<'gc>),
@@ -795,6 +798,7 @@ impl<'gc> Object<'gc> {
         pub fn as_texture for TextureObject;
         pub fn as_netstream_object for NetStreamObject;
         pub fn as_responder for ResponderObject;
+        pub fn as_host_function for HostFunctionObject;
         pub fn as_net_connection for NetConnectionObject;
         pub fn as_socket for SocketObject;
         pub fn as_local_connection_object for LocalConnectionObject;
@@ -1014,6 +1018,7 @@ define_weak_enum! {
         WorkerDomainObject(WorkerDomainObjectWeak<'gc>),
         MessageChannelObject(MessageChannelObjectWeak<'gc>),
         SecurityDomainObject(SecurityDomainObjectWeak<'gc>),
+        HostFunctionObject(HostFunctionObjectWeak<'gc>),
         Matrix3DObject(Matrix3DObjectWeak<'gc>),
         CollatorObject(CollatorObjectWeak<'gc>),
         TimerObject(TimerObjectWeak<'gc>),
