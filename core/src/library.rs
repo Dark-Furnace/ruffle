@@ -97,6 +97,7 @@ pub struct MovieLibrary<'gc> {
     imported_assets: HashMap<AvmString<'gc>, CharacterId>,
     jpeg_tables: Option<SwfSlice>,
     fonts: FontMap<'gc>,
+    font_classes: HashMap<AvmString<'gc>, Font<'gc>>,
     avm2_domain: Option<Avm2Domain<'gc>>,
 }
 
@@ -109,6 +110,7 @@ impl<'gc> MovieLibrary<'gc> {
             export_characters: Avm1PropertyMap::new(),
             jpeg_tables: None,
             fonts: Default::default(),
+            font_classes: HashMap::new(),
             avm2_domain: None,
         }
     }
@@ -166,6 +168,13 @@ impl<'gc> MovieLibrary<'gc> {
         };
         let descriptor = FontDescriptor::from_parts(font_name, is_bold, is_italic);
         self.fonts.register_with_descriptor(font, &descriptor);
+    }
+
+    /// Lets text find a font, possibly of an imported movie, by the class it is linked to.
+    ///
+    /// This is kept apart from `fonts`, which `Font.enumerateFonts` lists.
+    pub fn register_font_class(&mut self, font: Font<'gc>, class_name: AvmString<'gc>) {
+        self.font_classes.entry(class_name).or_insert(font);
     }
 
     pub fn characters(&self) -> &HashMap<CharacterId, Character<'gc>> {
@@ -702,6 +711,9 @@ impl<'gc> Library<'gc> {
             }
             if let Some(font) = library.fonts.find(&query) {
                 return Some(font);
+            }
+            if let Some(font) = library.font_classes.get(WString::from_utf8(name).as_wstr()) {
+                return Some(*font);
             }
         }
         None

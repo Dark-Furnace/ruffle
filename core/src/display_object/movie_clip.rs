@@ -4509,7 +4509,19 @@ impl<'gc, 'a> MovieClip<'gc> {
                                 btn.set_avm2_class(activation.gc(), class_object)
                             }
                             Some(Character::BinaryData(_)) => {}
-                            Some(Character::Font(_)) => {}
+                            Some(Character::Font(font)) => {
+                                // `DefineEditText` can name a font by its class, also in a
+                                // movie that imports this one.
+                                let mut clip = Some(self);
+                                while let Some(current) = clip {
+                                    activation
+                                        .context
+                                        .library
+                                        .library_for_movie_mut(current.movie())
+                                        .register_font_class(font, name);
+                                    clip = current.0.shared.get().importer_movie;
+                                }
+                            }
                             Some(Character::Sound(_)) => {}
                             Some(Character::Bitmap(bitmap)) => {
                                 if let Some(bitmap_class) =
