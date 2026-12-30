@@ -111,6 +111,9 @@ pub struct Avm2<'gc> {
     #[collect(require_static)]
     pub player_runtime: PlayerRuntime,
 
+    /// Whether to carry on where Flash Player throws. See [`crate::PlayerBuilder::with_lenient_avm2`].
+    pub lenient: bool,
+
     /// Values currently present on the operand stack.
     stack: Stack<'gc>,
 
@@ -211,6 +214,7 @@ impl<'gc> Avm2<'gc> {
         Self {
             player_version,
             player_runtime,
+            lenient: false,
             stack: Stack::new(mc),
             scope_stack: Vec::new(),
             call_stack: GcRefLock::new(mc, CallStack::new().into()),

@@ -1573,6 +1573,14 @@ impl<'gc> Value<'gc> {
             return Ok(*self);
         }
 
+        // `Vector.<T>` is `Vector.<*>` while a script hasn't defined `T` yet.
+        if activation.avm2().lenient
+            && matches!(class.param(), Some(Some(_)))
+            && self.instance_class(activation).param() == Some(None)
+        {
+            return Ok(*self);
+        }
+
         Err(make_error_1034(activation, *self, class))
     }
 

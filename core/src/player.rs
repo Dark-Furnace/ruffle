@@ -2646,6 +2646,7 @@ pub struct PlayerBuilder {
     gamepad_button_mapping: HashMap<GamepadButton, KeyCode>,
     player_version: Option<u8>,
     player_runtime: PlayerRuntime,
+    lenient_avm2: bool,
     player_mode: PlayerMode,
     platform: EmulatedPlatform,
     tick_mode: TickMode,
@@ -2708,6 +2709,7 @@ impl PlayerBuilder {
             gamepad_button_mapping: HashMap::new(),
             player_version: None,
             player_runtime: PlayerRuntime::default(),
+            lenient_avm2: false,
             player_mode: PlayerMode::default(),
             platform: EmulatedPlatform::default(),
             tick_mode: TickMode::Scheduling,
@@ -2908,6 +2910,21 @@ impl PlayerBuilder {
         self
     }
 
+    /// Makes AVM2 carry on in three cases where Flash Player throws (default is `false`).
+    ///
+    /// This is for programs that embed Ruffle to play movies made for another player, which
+    /// never threw there. Such movies can depend on it.
+    ///
+    /// - Reading a property that a sealed object doesn't have gives `undefined`, as on a dynamic one.
+    /// - `gotoAndPlay` and `gotoAndStop` treat a label that doesn't exist as they do in movies
+    ///   before SWF 11.
+    /// - A `Vector.<*>` can be stored as a `Vector.<T>`. A static initializer gets the first when
+    ///   the script defines `T` further down.
+    pub fn with_lenient_avm2(mut self, lenient: bool) -> Self {
+        self.lenient_avm2 = lenient;
+        self
+    }
+
     /// Configures the player mode (default is `PlayerMode::Release`)
     pub fn with_player_mode(mut self, mode: PlayerMode) -> Self {
         self.player_mode = mode;
@@ -2990,13 +3007,14 @@ impl PlayerBuilder {
         gc_context: &'gc Mutation<'gc>,
         player_version: u8,
         player_runtime: PlayerRuntime,
+        lenient_avm2: bool,
         fullscreen: bool,
         external_interface_provider: Option<Box<dyn ExternalInterfaceProvider>>,
         fs_command_provider: Box<dyn FsCommandProvider>,
         timer_clock: TimerClock,
     ) -> GcRoot<'gc> {
         let mut interner = AvmStringInterner::new(gc_context);
-        let (avm1, avm2) = {
+        let (avm1, mut avm2) = {
             // SAFETY: Extending this borrow to `'gc` is sound, as the result of this
             // block implements `Collect`, preventing any `&'gc _` outliving it.
             let interner: &'gc mut _ = unsafe { &mut *(&mut interner as *mut _) };
@@ -3006,6 +3024,8 @@ impl PlayerBuilder {
                 Avm2::new(&mut init, player_version, player_runtime),
             )
         };
+
+        avm2.lenient = lenient_avm2;
 
         let fake_movie = SwfMovie::new(gc_context, SwfMovieData::empty(player_version, None));
 
@@ -3161,6 +3181,7 @@ impl PlayerBuilder {
                         gc_context,
                         player_version,
                         self.player_runtime,
+                        self.lenient_avm2,
                         self.fullscreen,
                         self.external_interface_provider,
                         self.fs_command_provider,

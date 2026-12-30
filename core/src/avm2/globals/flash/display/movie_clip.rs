@@ -431,7 +431,7 @@ pub fn goto_frame<'gc>(
 
                 let frame = mc.frame_label_to_number(&frame_or_label, activation.context);
 
-                if activation.caller_movie_or_root().version() >= 11 {
+                if activation.caller_movie_or_root().version() >= 11 && !activation.avm2().lenient {
                     if let Some(frame) = frame {
                         frame as i32
                     } else {
