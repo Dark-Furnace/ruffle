@@ -359,7 +359,10 @@ impl<'gc> LoadManager<'gc> {
                     player.lock().unwrap().mutate_with_update_context(|uc| {
                         let importer_movie = importer_movie.fetch(uc);
 
-                        if matches!(content_type, ContentType::Swf) {
+                        // Movies that import each other would otherwise be fetched forever.
+                        if importer_movie.is_imported_from(&url) {
+                            tracing::warn!("Circular import of {url:?}");
+                        } else if matches!(content_type, ContentType::Swf) {
                             let movie = SwfMovieData::from_data(
                                 &body,
                                 url.clone(),
@@ -372,19 +375,20 @@ impl<'gc> LoadManager<'gc> {
 
                             let clip = MovieClip::new_import_assets(uc, movie, importer_movie);
 
-                            clip.set_cur_preload_frame(0);
-                            let mut execution_limit = ExecutionLimit::none();
+                            // Create library for exports before preloading. The code of an
+                            // imported movie shares the domain of its importer.
+                            let domain = uc
+                                .library
+                                .library_for_movie(importer_movie.movie())
+                                .and_then(|library| library.try_avm2_domain());
+                            let library = uc.library.library_for_movie_mut(clip.movie());
+                            if let Some(domain) = domain {
+                                library.set_avm2_domain(domain);
+                            }
 
                             tracing::debug!("Preloading swf to run exports {:?}", url);
-
-                            // Create library for exports before preloading
-                            uc.library.library_for_movie_mut(clip.movie());
-                            let res = clip.preload(uc, &mut execution_limit);
-                            tracing::debug!(
-                                "Preloaded swf to run exports result {:?} {}",
-                                url,
-                                res
-                            );
+                            clip.preload_import(uc);
+                            return;
                         } else {
                             tracing::warn!(
                                 "Unsupported content type for ImportAssets: {:?}",
@@ -393,13 +397,24 @@ impl<'gc> LoadManager<'gc> {
                         }
 
                         importer_movie.finish_importing();
+                        importer_movie.preload_import(uc);
                     });
                     Ok(())
                 }
-                Err(e) => Err(Error::FetchError(format!(
-                    "Could not fetch: {:?} because {:?}",
-                    e.url, e.error
-                ))),
+                Err(e) => {
+                    // TODO: A movie that isn't itself imported stays at its import tag.
+                    player.lock().unwrap().mutate_with_update_context(|uc| {
+                        let importer_movie = importer_movie.fetch(uc);
+                        if importer_movie.is_import() {
+                            importer_movie.finish_importing();
+                            importer_movie.preload_import(uc);
+                        }
+                    });
+                    Err(Error::FetchError(format!(
+                        "Could not fetch: {:?} because {:?}",
+                        e.url, e.error
+                    )))
+                }
             }
         })
     }

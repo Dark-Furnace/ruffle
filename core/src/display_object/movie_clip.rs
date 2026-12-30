@@ -651,6 +651,64 @@ impl<'gc> MovieClip<'gc> {
             .set(false);
     }
 
+    /// Whether this clip only exists to preload a movie that another one imports.
+    pub fn is_import(self) -> bool {
+        self.0.shared.get().importer_movie.is_some()
+    }
+
+    /// Whether this clip is an import that `url`, directly or through others, asked for,
+    /// or is the import of `url` itself.
+    pub fn is_imported_from(self, url: &str) -> bool {
+        let mut clip = Some(self);
+        while let Some(current) = clip {
+            if current.movie().url() == url {
+                return true;
+            }
+            clip = current.0.shared.get().importer_movie;
+        }
+        false
+    }
+
+    /// Preloads an imported movie, then lets its importer continue.
+    ///
+    /// An imported movie may import others and has to wait for them. This is called again
+    /// after each of them. It does nothing for a movie that isn't an import, since its
+    /// loader or the player continues preloading it.
+    pub fn preload_import(self, context: &mut UpdateContext<'gc>) {
+        let mut clip = self;
+        while let Some(importer) = clip.0.shared.get().importer_movie {
+            if !clip.preload(context, &mut ExecutionLimit::none()) {
+                return;
+            }
+            clip.run_imported_abc_and_symbol_tags(context, importer);
+            importer.finish_importing();
+            clip = importer;
+        }
+    }
+
+    /// Runs the AVM2 code and symbol classes of an imported movie.
+    ///
+    /// Its timeline is never played, so the tags of all of its frames are run at once.
+    fn run_imported_abc_and_symbol_tags(
+        self,
+        context: &mut UpdateContext<'gc>,
+        importer: MovieClip<'gc>,
+    ) {
+        if !self.movie().is_action_script_3() {
+            return;
+        }
+        if !importer.movie().is_action_script_3() {
+            tracing::warn!("AVM1 movie imports AVM2 movie, its code is ignored");
+            return;
+        }
+        let frames = self.0.shared.get().preload_progress.cur_preload_frame.get();
+        for frame in 0..frames {
+            if let Err(e) = self.run_abc_and_symbol_tags(context, frame) {
+                tracing::error!("Error running abc/symbols of imported movie: {e:?}");
+            }
+        }
+    }
+
     #[inline]
     fn do_init_action(
         self,
