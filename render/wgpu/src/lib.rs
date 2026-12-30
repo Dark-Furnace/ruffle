@@ -257,7 +257,7 @@ impl QueueSyncHandle {
 
 #[derive(Debug)]
 pub struct Texture {
-    pub(crate) texture: wgpu::Texture,
+    pub texture: wgpu::Texture,
     view: wgpu::TextureView,
     repeating_linear: OnceCell<BitmapBinds>,
     repeating_nearest: OnceCell<BitmapBinds>,
