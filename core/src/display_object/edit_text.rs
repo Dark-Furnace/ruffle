@@ -49,7 +49,7 @@ use ruffle_render::transform::Transform;
 use ruffle_wstr::WStrToUtf8;
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::VecDeque;
-use swf::{CharacterId, Color, ColorTransform, Point, Rectangle, Twips};
+use swf::{CharacterId, Color, ColorTransform, Fixed8, Point, Rectangle, Twips};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::interactive::Avm2MousePick;
@@ -274,6 +274,8 @@ struct ScaleformTextSettings {
     vertical_auto_size: Option<VerticalAlign>,
     /// The colors of selected text and what is behind it.
     selection_colors: [Option<Color>; 2],
+    /// How far the text is from opaque, by the color that the movie file gives the field. Flash Player draws such text opaque.
+    transparency: u8,
 }
 
 /// Whether the font size changes so that the text fits its field.
@@ -431,6 +433,14 @@ impl<'gc> EditText<'gc> {
             None
         };
 
+        let scaleform = ScaleformTextSettings {
+            transparency: match swf_tag.color() {
+                Some(color) if context.avm2.scaleform.is_some() => u8::MAX - color.a,
+                _ => 0,
+            },
+            ..Default::default()
+        };
+
         let et = EditText(Gc::new(
             context.gc(),
             EditTextData {
@@ -464,7 +474,7 @@ impl<'gc> EditText<'gc> {
                 max_chars: Cell::new(swf_tag.max_length().unwrap_or_default() as i32),
                 mouse_wheel_enabled: Cell::new(true),
                 is_fte: Cell::new(false),
-                scaleform: Default::default(),
+                scaleform: Cell::new(scaleform),
                 restrict: RefCell::new(EditTextRestrict::allow_all()),
                 last_click: Cell::new(None),
                 layout_debug_boxes_flags: Cell::new(LayoutDebugBoxesFlag::empty()),
@@ -1458,6 +1468,12 @@ impl<'gc> EditText<'gc> {
 
         context.transform_stack.push(&Transform {
             matrix: Matrix::translate(origin.x(), origin.y()),
+            color_transform: ColorTransform {
+                a_multiply: Fixed8::from_f32(
+                    f32::from(u8::MAX - self.0.scaleform.get().transparency) / 255.0,
+                ),
+                ..ColorTransform::IDENTITY
+            },
             ..Default::default()
         });
 
@@ -2791,6 +2807,17 @@ impl<'gc> TDisplayObject<'gc> for EditText<'gc> {
         _run_frame: bool,
     ) {
         self.set_default_instance_name(context);
+
+        // The text was laid out when the field was defined. A font of the same movie gets its class only later.
+        let font = self.0.text_spans.borrow().default_format().font.clone();
+        if font.is_some_and(|font| {
+            context
+                .library
+                .library_for_movie(self.movie())
+                .is_some_and(|library| library.has_font_class(&font))
+        }) {
+            self.relayout(context);
+        }
 
         if !self.movie().is_action_script_3() {
             self.construct_as_avm1_object(context);

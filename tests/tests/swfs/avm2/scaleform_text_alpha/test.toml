@@ -1,0 +1,5 @@
+num_ticks = 2
+
+[player_options]
+scaleform = true
+with_renderer = { optional = false, quality = "low" }

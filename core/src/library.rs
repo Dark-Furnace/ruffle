@@ -170,6 +170,11 @@ impl<'gc> MovieLibrary<'gc> {
         self.fonts.register_with_descriptor(font, &descriptor);
     }
 
+    /// Whether a font is linked to a class of this name.
+    pub fn has_font_class(&self, class_name: &WStr) -> bool {
+        self.font_classes.contains_key(class_name)
+    }
+
     /// Lets text find a font, possibly of an imported movie, by the class it is linked to.
     ///
     /// This is kept apart from `fonts`, which `Font.enumerateFonts` lists.

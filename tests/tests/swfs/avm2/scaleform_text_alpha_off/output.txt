@@ -1,0 +1,4 @@
+faint ffffffff
+solid ffffffff
+faint, new text ffffffff
+faint, new color ffff0000

@@ -1,4 +1,5 @@
-"""Builds the movies of the tests place_object_class_name, external_object_references, lenient_avm2, lenient_avm2_off, scaleform, scaleform_off, import_assets/avm2_imports_avm2 and import_assets/avm2_imports_font.
+"""Builds the movies of the tests place_object_class_name, external_object_references, lenient_avm2, lenient_avm2_off, scaleform, scaleform_off,
+scaleform_text_alpha, scaleform_text_alpha_off, import_assets/avm2_imports_avm2 and import_assets/avm2_imports_font.
 
 Usage: make.py <playerglobal_import.abc from a build of ruffle_core>
 """
@@ -14,6 +15,7 @@ FONT = HERE.parents[1] / 'import_assets/avm2_imports_font'
 REFERENCES = HERE.parent / 'external_object_references'
 LENIENT = HERE.parent / 'lenient_avm2'
 SCALEFORM = HERE.parent / 'scaleform'
+TEXT_ALPHA = HERE.parent / 'scaleform_text_alpha'
 ASC = HERE.parents[4] / 'tools/asc/asc.jar'
 GLOBALS = pathlib.Path(sys.argv[1]).resolve()
 END, SHOW_FRAME = b'\0\0', b'\x40\0'
@@ -63,9 +65,18 @@ def imports(url):
     return tag(71, text(url) + b'\1\0' + struct.pack('<H', 0))
 
 
-def font(character, name):
-    """DefineFont3 with an A that has an empty shape and is half an em (of 1024 * 20 units) wide."""
-    glyphs = struct.pack('<HHH', 1, 4, 6) + b'\x10\0'  # count, offset of the shape, offset of the codes, shape
+def box(width, height):
+    """The shape of a glyph: a filled box that stands on the baseline."""
+    def edge(vertical, length):
+        return '11' + format(13, '04b') + '0' + str(vertical) + format(length & 0x7fff, '015b')
+    start = '0' + '00101' + format(15, '05b') + '0' * 30 + '1'  # move to 0, 0 and use the fill on the right
+    bits = start + edge(1, -height) + edge(0, width) + edge(1, height) + edge(0, -width) + '0' * 6
+    return b'\x10' + int(bits + '0' * (-len(bits) % 8), 2).to_bytes((len(bits) + 7) // 8, 'big')
+
+
+def font(character, name, shape=b'\x10\0'):
+    """DefineFont3 with an A that is half an em (of 1024 * 20 units) wide. Its shape is empty if none is given."""
+    glyphs = struct.pack('<HHH', 1, 4, 4 + len(shape)) + shape  # count, offset of the shape, offset of the codes, shape
     layout = struct.pack('<HHhh', 16384, 4096, 0, 10240) + b'\x08\0' + struct.pack('<H', 0)
     return tag(75, struct.pack('<HBBB', character, 0x84, 0, len(name)) + name.encode() + glyphs + b'A\0' + layout)
 
@@ -75,12 +86,12 @@ def rectangle(width, height):
     return int(bits + '0' * (-len(bits) % 8), 2).to_bytes((len(bits) + 7) // 8, 'big')
 
 
-def edit_text(character, font_class, size, content):
-    """DefineEditText of 200 x 50 pixels with a font class, embedded fonts and an initial text."""
+def edit_text(character, font_class, size, content, color=b''):
+    """DefineEditText of 200 x 50 pixels with a font class, embedded fonts, an initial text and perhaps a color (RGBA)."""
     bounds = rectangle(200, 50)
-    flags = 1 << 15 | 1 << 8 | 1 << 7
+    flags = 1 << 15 | 1 << 8 | 1 << 7 | bool(color) << 2
     return tag(37, struct.pack('<H', character) + bounds + struct.pack('<H', flags) + text(font_class)
-               + struct.pack('<H', size * 20) + text('') + text(content))
+               + struct.pack('<H', size * 20) + color + text('') + text(content))
 
 
 def place_character(depth, character, name):
@@ -132,3 +143,8 @@ for folder in SCALEFORM, HERE.parent / 'scaleform_off':
                     font(3, 'Synthetic'), sprite(4, 9), abc(SCALEFORM, *EXTENSIONS),
                     abc(SCALEFORM, 'Picture', 'Missing', 'Test', uses=EXTENSIONS), symbols(Picture=1, Missing=2, Test=0),
                     place_character(1, 4, 'hidden'), place_character(2, 4, 'shown'), SHOW_FRAME)
+
+for folder in TEXT_ALPHA, HERE.parent / 'scaleform_text_alpha_off':
+    scaleform_movie(folder / 'test.swf', 1, font(1, 'Synthetic', box(10240, 14000)), abc(TEXT_ALPHA, 'BoxFont', 'Test'), symbols(BoxFont=1, Test=0),
+                    edit_text(2, 'BoxFont', 40, 'A', b'\xff\xff\xff\x33'), edit_text(3, 'BoxFont', 40, 'A', b'\xff\xff\xff\xff'),
+                    place_character(1, 2, 'faint'), place_character(2, 3, 'solid'), SHOW_FRAME)
