@@ -44,6 +44,10 @@ package {
         private function images():void {
             describe("bitmap of another size", new Picture(1, 1));
             describe("bitmap without a file", new Missing(1, 1));
+            // Flash Player resets the smoothing with each new picture. The game's map relies on Scaleform not doing so.
+            var smooth:Bitmap = new Bitmap(null, "auto", true);
+            smooth.bitmapData = new BitmapData(1, 1);
+            trace("still smooth with another picture", smooth.smoothing);
             load("img://picture?id=5");
             load("img://missing");
         }

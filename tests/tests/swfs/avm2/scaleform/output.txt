@@ -2,6 +2,7 @@ isScaleform true numControllers 1
 a method that isn't replaced 9
 bitmap of another size 4 2 ffff0000 ff00ff00
 bitmap without a file 4 2 0 0
+still smooth with another picture true
 before 120 x 20 size 20 none
 shrink 96 x 16 size 20 shrink
 shrink doesn't enlarge 20 x 20 size 20 shrink

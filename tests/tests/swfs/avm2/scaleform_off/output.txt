@@ -4,6 +4,7 @@ isScaleform false numControllers 7
 a method that isn't replaced 9
 bitmap of another size 1 1 ffffffff ffffffff
 bitmap without a file 1 1 ffffffff ffffffff
+still smooth with another picture false
 before 120 x 20 size 20 stub
 shrink 120 x 20 size 20 stub
 shrink doesn't enlarge 20 x 20 size 20 stub
