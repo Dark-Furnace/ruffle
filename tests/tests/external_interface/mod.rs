@@ -1,5 +1,5 @@
 use ruffle_core::context::UpdateContext;
-use ruffle_core::external::{ExternalInterfaceProvider, HostFunction};
+use ruffle_core::external::{ExternalInterfaceProvider, HostFunction, ObjectReference};
 use ruffle_core::external::{Value as ExternalValue, Value};
 
 pub mod tests;
@@ -115,6 +115,22 @@ impl ExternalInterfaceProvider for ObjectReferenceTestProvider {
             return Value::Null;
         };
         show(context, "slots is the movie", slots == movie);
+
+        // The host can make an object of a class that the movie defines.
+        let Ok(Value::Reference(class)) = ObjectReference::definition(context, "Slots") else {
+            return Value::Null;
+        };
+        let Ok(Value::Reference(made)) = class.construct(context, []) else {
+            return Value::Null;
+        };
+        let name = made.class_name(context);
+        show(context, "made", (name, made == *slots));
+        let result = made.get(context, "count");
+        show(context, "its count", result);
+        let result = slots.construct(context, []);
+        show(context, "construct an object", result);
+        let result = ObjectReference::definition(context, "Missing");
+        show(context, "definition of Missing", result);
         args[0].clone()
     }
 

@@ -8,6 +8,10 @@
 [host] set hidden: Err("ReferenceError: Error #1056: Cannot create property hidden on Slots.")
 [host] get count: Ok(Number(7.0))
 [host] slots is the movie: false
+[host] made: ("Slots", false)
+[host] its count: Ok(Number(0.0))
+[host] construct an object: Err("TypeError: Error #1007: Instantiation attempted on a non-constructor.")
+[host] definition of Missing: Err("ReferenceError: Error #1065: Variable Missing is not defined.")
 returned the same object: true
 add replaced: true, is Function: true
 [host] add: [Number(1.0), Number(2.5)]
