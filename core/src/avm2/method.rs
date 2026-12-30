@@ -197,7 +197,9 @@ impl<'gc> Method<'gc> {
             }
         }
 
-        let mut native_info = None;
+        let mut native_info = txunit
+            .replacement(abc_method.0)
+            .map(|native_method| (native_method, false));
         if method.flags.contains(AbcMethodFlags::NATIVE) {
             if txunit.domain().is_playerglobals_domain(activation.avm2()) {
                 let native_method = activation.avm2().native_method_table[method_index]

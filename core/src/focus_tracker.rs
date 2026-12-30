@@ -1,6 +1,7 @@
 use crate::Player;
 use crate::avm1::Avm1;
 use crate::avm1::Value;
+use crate::avm2::scaleform::FocusKey;
 use crate::avm2::{Activation, Avm2, EventObject};
 use crate::context::{RenderContext, UpdateContext};
 pub use crate::display_object::{
@@ -257,29 +258,32 @@ impl<'gc> FocusTracker<'gc> {
         related_object: Option<InteractiveObject<'gc>>,
         key_code: Option<KeyCode>,
     ) -> bool {
-        let target = target
-            .map(|int| int.as_displayobject())
-            .or_else(|| {
-                // The current focus as the stage is only used
-                // if the interactive object is AVM2.
-                if related_object
-                    .is_none_or(|ro| ro.as_displayobject().movie().is_action_script_3())
-                {
-                    Some(context.stage.as_displayobject())
-                } else {
-                    None
-                }
-            })
-            .and_then(|t| t.object2());
-
-        let Some(target) = target else {
+        let target_object = target.map(|int| int.as_displayobject()).or_else(|| {
+            // The current focus as the stage is only used
+            // if the interactive object is AVM2.
+            if related_object.is_none_or(|ro| ro.as_displayobject().movie().is_action_script_3()) {
+                Some(context.stage.as_displayobject())
+            } else {
+                None
+            }
+        });
+        let Some(target_object) = target_object else {
+            return false;
+        };
+        let Some(target) = target_object.object2() else {
             return false;
         };
 
         let mut activation = Activation::from_nothing(context);
         let key_code = key_code.map(|k| k.value()).unwrap_or_default();
-        let event =
-            EventObject::focus_event(&mut activation, event_type, true, related_object, key_code);
+        let event = EventObject::focus_event(
+            &mut activation,
+            event_type,
+            true,
+            target_object,
+            related_object,
+            key_code,
+        );
         Avm2::dispatch_event(activation.context, event, target.into());
 
         event.event().is_cancelled()
@@ -306,9 +310,65 @@ impl<'gc> FocusTracker<'gc> {
     }
 
     pub fn tab_order(&self, context: &mut UpdateContext<'gc>) -> TabOrder<'gc> {
-        let mut tab_order = TabOrder::fill(context);
+        let mut tab_order = TabOrder::fill(context, None);
         tab_order.sort();
         tab_order
+    }
+
+    /// The object that a key would move the focus to, for Scaleform's `FocusManager`.
+    ///
+    /// The search covers the children of `parent`, else of the modal clip, else of the stage. It
+    /// starts at `start`, else at the current focus. With `cycle` it starts over when it
+    /// reaches the end.
+    pub fn find(
+        &self,
+        context: &mut UpdateContext<'gc>,
+        key: FocusKey,
+        parent: Option<DisplayObject<'gc>>,
+        cycle: bool,
+        start: Option<InteractiveObject<'gc>>,
+    ) -> Option<InteractiveObject<'gc>> {
+        let mut order = TabOrder::fill(context, parent);
+        let start = start.or_else(|| self.get());
+        match key {
+            FocusKey::Tab { reverse } => {
+                order.sort();
+                if reverse {
+                    order.objects.reverse();
+                }
+                let first = order.objects.first().copied();
+                let Some(start) = start else {
+                    return first;
+                };
+                let found = order
+                    .iter()
+                    .position(|o| InteractiveObject::ptr_eq(*o, start));
+                let next = found.and_then(|index| order.objects.get(index + 1).copied());
+                // An object outside the clip has no place in the order.
+                next.or(first.filter(|_| cycle || found.is_none()))
+            }
+            FocusKey::Arrow(direction) => {
+                let Some(start) = start else {
+                    order.sort();
+                    return order.objects.first().copied();
+                };
+                order
+                    .first(NavigationOrdering::new(start, direction))
+                    .or_else(|| {
+                        // The object at the opposite end.
+                        let ends = |object: &&InteractiveObject<'gc>| {
+                            let bounds = object.highlight_bounds();
+                            match direction {
+                                NavigationDirection::Down => bounds.y_min,
+                                NavigationDirection::Right => bounds.x_min,
+                                NavigationDirection::Up => -bounds.y_max,
+                                NavigationDirection::Left => -bounds.x_max,
+                            }
+                        };
+                        order.iter().filter(|_| cycle).min_by_key(ends).copied()
+                    })
+            }
+        }
     }
 
     pub fn cycle(&self, context: &mut UpdateContext<'gc>, reverse: bool) {
@@ -347,7 +407,7 @@ impl<'gc> FocusTracker<'gc> {
             return;
         };
 
-        let tab_order = TabOrder::fill(context);
+        let tab_order = TabOrder::fill(context, None);
         let ordering = NavigationOrdering::new(focus, direction);
         if let Some(next) = tab_order.first(ordering) {
             self.set_by_key(Some(next), direction.key(), context);
@@ -424,10 +484,16 @@ impl<'gc> TabOrder<'gc> {
         }
     }
 
-    fn fill(context: &mut UpdateContext<'gc>) -> Self {
-        let stage = context.stage;
+    /// Collects the objects inside `parent`. Without one, that is Scaleform's modal clip or the stage.
+    fn fill(context: &mut UpdateContext<'gc>, parent: Option<DisplayObject<'gc>>) -> Self {
         let mut tab_order = Self::empty();
-        stage.fill_tab_order(&mut tab_order, context);
+        let modal_clip = || context.avm2.scaleform.as_ref()?.modal_clip;
+        let parent = parent.or_else(modal_clip).and_then(|p| p.as_container());
+        let stage = context.stage;
+        match parent {
+            Some(parent) => parent.fill_tab_order(&mut tab_order, context),
+            None => stage.fill_tab_order(&mut tab_order, context),
+        }
         tab_order
     }
 
@@ -573,7 +639,7 @@ impl NavigationDirection {
         })
     }
 
-    fn key(self) -> KeyCode {
+    pub fn key(self) -> KeyCode {
         match self {
             Self::Up => KeyCode::UP,
             Self::Right => KeyCode::RIGHT,

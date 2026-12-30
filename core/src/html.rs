@@ -6,7 +6,7 @@ mod layout;
 mod line_wrapping;
 mod text_format;
 
-pub use dimensions::Position;
+pub use dimensions::{Position, Size};
 pub use layout::context::LayoutContext;
 pub use layout::{
     Layout, LayoutBox, LayoutContent, LayoutLine, LayoutMetrics, LayoutParams,

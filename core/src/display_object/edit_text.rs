@@ -27,7 +27,7 @@ use crate::html;
 use crate::html::StyleSheet;
 use crate::html::{
     FormatSpans, Layout, LayoutBox, LayoutContent, LayoutContext, LayoutLine, LayoutMetrics,
-    Position, TextFormat,
+    Position, Size, TextFormat,
 };
 use crate::player::PlayerRuntime;
 use crate::string::{AvmString, SwfStrExt as _, WStr, WString, utils as string_utils};
@@ -204,10 +204,121 @@ pub struct EditTextData<'gc> {
     /// See <https://docs.ruffle.rs/en_US/FlashPlatform/reference/actionscript/3/flash/text/engine/package-detail.html>
     /// See <https://docs.ruffle.rs/en_US/as3/dev/WS9dd7ed846a005b294b857bfa122bd808ea6-8000.html>
     is_fte: Cell<bool>,
+
+    /// What only Scaleform's text fields can do.
+    #[collect(require_static)]
+    scaleform: Cell<ScaleformTextSettings>,
+}
+
+/// Lays out text in a font size at which it fits into `size`, for Scaleform's
+/// `TextFieldEx.setTextAutoSize`.
+///
+/// All font sizes change by the same factor, along with leading and letter spacing. Text doesn't
+/// get smaller than 5 points, so it may still not fit. Autodesk's documentation says
+/// that much. It doesn't say in which steps the size changes. Here it is the largest size
+/// that fits, to within a thousandth.
+fn lay_out_to_fit<'gc>(
+    spans: &FormatSpans,
+    context: &mut dyn LayoutContext<'gc>,
+    params: html::LayoutParams<'gc>,
+    size: Size<Twips>,
+    mode: TextAutoSize,
+) -> Layout<'gc> {
+    const SMALLEST: f64 = 5.0;
+    let is_word_wrap = params.is_word_wrap;
+    let mut lay_out = |factor: f64| {
+        let mut spans = spans.clone();
+        spans.scale(factor);
+        html::lower_from_text_spans(&spans, context, params.clone(), Some(size.width()))
+    };
+    let fits = |layout: &Layout<'gc>| {
+        layout.height_without_last_leading() <= size.height()
+            && (is_word_wrap || layout.text_size().width() <= size.width())
+    };
+
+    let original = lay_out(1.0);
+    let font_size = spans.largest_font_size();
+    if spans.text().is_empty() || font_size <= 0.0 {
+        return original;
+    }
+    // The factors between which to look. A line is about as high as its font size, so a font
+    // as large as the field is high doesn't fit.
+    let (mut low, mut high) = if !fits(&original) {
+        if font_size <= SMALLEST {
+            return original;
+        }
+        (SMALLEST / font_size, 1.0)
+    } else if mode == TextAutoSize::Fit {
+        (1.0, (size.height().to_pixels() / font_size).max(1.0))
+    } else {
+        return original;
+    };
+    let mut best = lay_out(low);
+    while high - low > 0.001 * low {
+        let middle = (low + high) / 2.0;
+        let layout = lay_out(middle);
+        if fits(&layout) {
+            (low, best) = (middle, layout);
+        } else {
+            high = middle;
+        }
+    }
+    best
+}
+
+/// Settings of a text field that Scaleform adds with its class `TextFieldEx`.
+#[derive(Clone, Copy, Default)]
+struct ScaleformTextSettings {
+    text_auto_size: TextAutoSize,
+    vertical_align: Option<VerticalAlign>,
+    vertical_auto_size: Option<VerticalAlign>,
+    /// The colors of selected text and what is behind it.
+    selection_colors: [Option<Color>; 2],
+}
+
+/// Whether the font size changes so that the text fits its field.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TextAutoSize {
+    #[default]
+    None,
+
+    /// Only makes text smaller.
+    Shrink,
+
+    /// Also makes it larger, up to the size at which it fills the field.
+    Fit,
+}
+
+/// Where text is in its field, or which edge of a field stays in place when its height changes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VerticalAlign {
+    Top,
+    Center,
+    Bottom,
 }
 
 impl EditTextData<'_> {
+    /// How far the text is above its place at the top of the field. This is negative
+    /// for text that Scaleform aligns to the center or the bottom.
     fn vertical_scroll_offset(&self) -> Twips {
+        self.scrolled_height() - self.vertical_align_offset()
+    }
+
+    fn vertical_align_offset(&self) -> Twips {
+        let align = self.scaleform.get().vertical_align;
+        if matches!(align, None | Some(VerticalAlign::Top)) {
+            return Twips::ZERO;
+        }
+        let height = self.layout.borrow().height_without_last_leading();
+        let space = self.bounds.get().height() - EditText::GUTTER * 2 - height;
+        let space = space.max(Twips::ZERO);
+        match align {
+            Some(VerticalAlign::Center) => space / 2,
+            _ => space,
+        }
+    }
+
+    fn scrolled_height(&self) -> Twips {
         if self.scroll.get() > 1 {
             let layout = self.layout.borrow();
             let lines = layout.lines();
@@ -353,6 +464,7 @@ impl<'gc> EditText<'gc> {
                 max_chars: Cell::new(swf_tag.max_length().unwrap_or_default() as i32),
                 mouse_wheel_enabled: Cell::new(true),
                 is_fte: Cell::new(false),
+                scaleform: Default::default(),
                 restrict: RefCell::new(EditTextRestrict::allow_all()),
                 last_click: Cell::new(None),
                 layout_debug_boxes_flags: Cell::new(LayoutDebugBoxesFlag::empty()),
@@ -502,6 +614,74 @@ impl<'gc> EditText<'gc> {
         } else {
             self.set_text(text, context);
         }
+    }
+
+    /// Adds HTML to the end of the text, without changing what is there.
+    ///
+    /// As in Scaleform, this does nothing in a field with a style sheet.
+    pub fn append_html_text(self, html: &WStr, context: &mut UpdateContext<'gc>) {
+        if self.style_sheet().is_some() {
+            return;
+        }
+        let default_format = self.0.text_spans.borrow().default_format().clone();
+        let added = FormatSpans::from_html(
+            html,
+            default_format,
+            None,
+            self.contains_flag(EditTextFlag::MULTILINE),
+            self.contains_flag(EditTextFlag::CONDENSE_WHITE),
+            self.0.shared.swf.version(),
+        );
+        self.0.text_spans.borrow_mut().append(&added);
+        self.relayout(context);
+    }
+
+    pub fn text_auto_size(self) -> TextAutoSize {
+        self.0.scaleform.get().text_auto_size
+    }
+
+    pub fn set_text_auto_size(self, mode: TextAutoSize, context: &mut UpdateContext<'gc>) {
+        self.update_scaleform(|settings| settings.text_auto_size = mode);
+        self.relayout(context);
+    }
+
+    pub fn vertical_align(self) -> Option<VerticalAlign> {
+        self.0.scaleform.get().vertical_align
+    }
+
+    pub fn set_vertical_align(self, align: Option<VerticalAlign>) {
+        self.update_scaleform(|settings| settings.vertical_align = align);
+        self.invalidate_cached_bitmap();
+    }
+
+    /// The edge that stays in place when the field takes the height of its text.
+    pub fn vertical_auto_size(self) -> Option<VerticalAlign> {
+        self.0.scaleform.get().vertical_auto_size
+    }
+
+    pub fn set_vertical_auto_size(
+        self,
+        fixed: Option<VerticalAlign>,
+        context: &mut UpdateContext<'gc>,
+    ) {
+        self.update_scaleform(|settings| settings.vertical_auto_size = fixed);
+        self.relayout(context);
+    }
+
+    /// The colors of selected text and what is behind it, where Scaleform's class set them.
+    pub fn selection_colors(self) -> [Option<Color>; 2] {
+        self.0.scaleform.get().selection_colors
+    }
+
+    pub fn set_selection_colors(self, colors: [Option<Color>; 2]) {
+        self.update_scaleform(|settings| settings.selection_colors = colors);
+        self.invalidate_cached_bitmap();
+    }
+
+    fn update_scaleform(self, change: impl FnOnce(&mut ScaleformTextSettings)) {
+        let mut settings = self.0.scaleform.get();
+        change(&mut settings);
+        self.0.scaleform.set(settings);
     }
 
     pub fn text_length(self) -> usize {
@@ -921,8 +1101,14 @@ impl<'gc> EditText<'gc> {
             is_word_wrap,
             font_type: self.0.font_type(),
         };
-        let new_layout =
-            html::lower_from_text_spans(&text_spans, context, layout_params, content_width);
+        let auto_size = self.0.scaleform.get().text_auto_size;
+        let new_layout = if auto_size == TextAutoSize::None || autosize != AutoSizeMode::None {
+            html::lower_from_text_spans(&text_spans, context, layout_params, content_width)
+        } else {
+            let height = self.0.bounds.get().height() - padding;
+            let size = Size::from((content_width.unwrap_or_default(), height));
+            lay_out_to_fit(&text_spans, context, layout_params, size, auto_size)
+        };
         drop(text_spans);
 
         unlock!(Gc::write(context.gc(), self.0), EditTextData, layout).replace(new_layout);
@@ -954,6 +1140,16 @@ impl<'gc> EditText<'gc> {
                 autosize_bounds.set_width(width);
             }
             let height = text_size.height() + padding;
+            autosize_bounds.set_height(height);
+        } else if let Some(fixed) = self.0.scaleform.get().vertical_auto_size {
+            let height = text_size.height() + padding;
+            autosize_bounds.y_min = match fixed {
+                VerticalAlign::Top => autosize_bounds.y_min,
+                VerticalAlign::Center => {
+                    (autosize_bounds.y_min + autosize_bounds.y_max - height) / 2
+                }
+                VerticalAlign::Bottom => autosize_bounds.y_max - height,
+            };
             autosize_bounds.set_height(height);
         }
         self.0.autosize_lazy_bounds.set(Some(autosize_bounds));
@@ -1210,6 +1406,8 @@ impl<'gc> EditText<'gc> {
             (PlayerRuntime::AIR, true) => Color::from_rgb(0xB5D5FF, 255),
             (PlayerRuntime::AIR, false) => Color::from_rgb(0xD4D4D4, 255),
         };
+        let [_, own_color] = self.selection_colors();
+        let color = own_color.unwrap_or(color);
 
         let transform = context.transform_stack.transform();
         let color = &transform.color_transform * color;
@@ -1264,6 +1462,7 @@ impl<'gc> EditText<'gc> {
         });
 
         let visible_selection = self.visible_selection();
+        let [selected_color, _] = self.selection_colors();
 
         let caret = if let LayoutContent::Text { start, end, .. } = &lbox.content()
             && let Some(visible_selection) = visible_selection
@@ -1310,9 +1509,10 @@ impl<'gc> EditText<'gc> {
                     if glyph.renderable(context) {
                         // If it's highlighted, override the color.
                         if matches!(visible_selection, Some(visible_selection) if visible_selection.contains(start + pos)) {
-                            let color_transform = match context.player_runtime {
-                                PlayerRuntime::AIR => ColorTransform::multiply_from(Color::BLACK),
-                                PlayerRuntime::FlashPlayer => ColorTransform::IDENTITY,
+                            let color_transform = match (selected_color, context.player_runtime) {
+                                (Some(color), _) => ColorTransform::multiply_from(color),
+                                (None, PlayerRuntime::AIR) => ColorTransform::multiply_from(Color::BLACK),
+                                (None, PlayerRuntime::FlashPlayer) => ColorTransform::IDENTITY,
                             };
                             context.transform_stack.push(&Transform {
                                 matrix: transform.matrix,

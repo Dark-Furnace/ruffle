@@ -7,7 +7,7 @@ use crate::avm2::class::Class;
 use crate::avm2::domain::Domain;
 use crate::avm2::error::{Error, make_error_1032};
 use crate::avm2::globals::global_scope;
-use crate::avm2::method::{Method, MethodAssociation};
+use crate::avm2::method::{Method, MethodAssociation, NativeMethodImpl};
 use crate::avm2::object::{Object, ScriptObject, TObject};
 use crate::avm2::scope::ScopeChain;
 use crate::avm2::traits::{Trait, TraitKind};
@@ -16,6 +16,7 @@ use crate::avm2::{Avm2, Multiname, Namespace};
 use crate::context::UpdateContext;
 use crate::string::{AvmAtom, AvmString};
 use crate::tag_utils::SwfMovie;
+use fnv::FnvHashMap;
 use gc_arena::barrier::field;
 use gc_arena::lock::OnceLock;
 use gc_arena::{Collect, Gc, Mutation};
@@ -79,6 +80,11 @@ struct TranslationUnitData<'gc> {
 
     /// The movie that this TranslationUnit was loaded from.
     movie: SwfMovie<'gc>,
+
+    /// Methods to run in place of those in the ABC file, by their index.
+    /// Empty except for movies made for Scaleform, see [`crate::avm2::scaleform`].
+    #[collect(require_static)]
+    replacements: FnvHashMap<u32, NativeMethodImpl>,
 }
 
 impl<'gc> TranslationUnit<'gc> {
@@ -89,6 +95,7 @@ impl<'gc> TranslationUnit<'gc> {
         domain: Domain<'gc>,
         name: Option<AvmString<'gc>>,
         movie: SwfMovie<'gc>,
+        replacements: FnvHashMap<u32, NativeMethodImpl>,
         mc: &Mutation<'gc>,
     ) -> Self {
         use std::iter::repeat_n;
@@ -102,6 +109,7 @@ impl<'gc> TranslationUnit<'gc> {
             namespaces: repeat_n(OnceLock::new(), abc.constant_pool.namespaces.len() + 1).collect(),
             multinames: repeat_n(OnceLock::new(), abc.constant_pool.multinames.len() + 1).collect(),
             movie,
+            replacements,
             abc: Rc::new(abc),
         };
 
@@ -135,6 +143,11 @@ impl<'gc> TranslationUnit<'gc> {
 
     pub fn domain(self) -> Domain<'gc> {
         self.0.domain
+    }
+
+    /// The method to run in place of the one with this index, if any.
+    pub fn replacement(self, method: u32) -> Option<NativeMethodImpl> {
+        self.0.replacements.get(&method).copied()
     }
 
     // Retrieve the name associated with the original `DoAbc2` tag

@@ -35,6 +35,7 @@ use crate::display_object::{
 use crate::events::ClipEvent;
 use crate::limits::ExecutionLimit;
 use crate::player::{Player, PostFrameCallback};
+use crate::scaleform::is_image_url;
 use crate::streams::{NetStream, NetStreamHandle};
 use crate::string::{AvmString, StringContext};
 use crate::tag_utils::{SwfMovie, SwfMovieData};
@@ -46,6 +47,7 @@ use indexmap::IndexMap;
 use memchr::memmem;
 use ruffle_common::tag_utils::LoadBytesInfo;
 use ruffle_macros::istr;
+use ruffle_render::bitmap::Bitmap;
 use ruffle_render::utils::{JpegTagFormat, determine_jpeg_tag_format};
 use slotmap::{SlotMap, new_key_type};
 use std::fmt;
@@ -709,7 +711,14 @@ impl<'gc> MovieLoader<'gc> {
             let request_url = request.url().to_string();
             let resolved_url = player.lock().unwrap().navigator().resolve_url(&request_url);
 
-            let fetch = player.lock().unwrap().fetch(request, FetchReason::LoadSwf);
+            // Scaleform asks the program for some pictures.
+            let image_host = player.lock().unwrap().mutate_with_update_context(|uc| {
+                let scaleform = uc.avm2.scaleform.as_ref()?;
+                is_image_url(&request_url).then(|| scaleform.host.clone())
+            });
+            let fetch = image_host
+                .is_none()
+                .then(|| player.lock().unwrap().fetch(request, FetchReason::LoadSwf));
 
             let mut replacing_root_movie = false;
             player.lock().unwrap().update(|uc| -> Result<(), Error> {
@@ -758,7 +767,25 @@ impl<'gc> MovieLoader<'gc> {
                 MovieLoader::movie_loader_start(handle, uc)
             })?;
 
-            let response = wait_for_full_response(fetch).await;
+            if let Some(host) = image_host {
+                let image = host.load_image(&request_url);
+                return player.lock().unwrap().update(|uc| match image {
+                    Some(image) => MovieLoader::movie_loader_host_image(
+                        handle,
+                        uc,
+                        image,
+                        request_url,
+                        loader_url,
+                    ),
+                    None => {
+                        tracing::warn!("No picture for {request_url}");
+                        let message = "Movie loader error";
+                        MovieLoader::movie_loader_error(handle, uc, message, 0, false, request_url)
+                    }
+                });
+            }
+
+            let response = wait_for_full_response(fetch.expect("not an image")).await;
             let player = player.lock().unwrap();
             match response {
                 Ok((body, url, status, redirected)) if replacing_root_movie => {
@@ -1655,6 +1682,167 @@ impl<'gc> MovieLoader<'gc> {
         Ok(())
     }
 
+    /// Finish a load with a picture.
+    ///
+    /// `data` is the picture's file, which ActionScript can read.
+    #[expect(clippy::too_many_arguments)]
+    fn movie_loader_bitmap(
+        handle: LoaderHandle,
+        uc: &mut UpdateContext<'gc>,
+        bitmap: Bitmap<'static>,
+        data: &[u8],
+        movie: SwfMovie<'gc>,
+        domain: Avm2Domain<'gc>,
+        loader_url: Option<String>,
+        status: u16,
+        redirected: bool,
+    ) -> Result<(), Error> {
+        let vm_data = match uc.load_manager.get_loader(handle) {
+            Some(loader) => loader.vm_data,
+            None => return Err(Error::Cancelled),
+        };
+        let from_bytes = vm_data.load_bytes_info().is_some();
+        let length = data.len();
+
+        let mut activation = Avm2Activation::from_nothing(uc);
+
+        let library = activation.context.library.library_for_movie_mut(movie);
+
+        library.set_avm2_domain(domain);
+
+        // This will construct AVM2-side objects even under AVM1, but it doesn't matter,
+        // since Bitmap and BitmapData never have AVM1-side objects.
+        let transparency = bitmap.format().supports_transparency();
+        let bitmapdata = BitmapData::new_with_pixels(
+            activation.gc(),
+            bitmap.width(),
+            bitmap.height(),
+            transparency,
+            bitmap.as_colors().map(Color::from).collect(),
+        );
+
+        let bitmapdata_avm2 = BitmapDataObject::from_bitmap_data(activation.context, bitmapdata);
+
+        let bitmap_avm2 = activation
+            .avm2()
+            .classes()
+            .bitmap
+            .construct(&mut activation, &[bitmapdata_avm2.into()])
+            .unwrap()
+            .as_object()
+            .unwrap();
+
+        let bitmap_dobj = bitmap_avm2.as_display_object().unwrap();
+
+        if let MovieLoaderVMData::Avm2 { loader_info, .. } = vm_data {
+            // A loaded image is its own AVM2 root, even when detached.
+            bitmap_dobj.set_is_root(true);
+            bitmap_dobj
+                .as_bitmap()
+                .expect("Bitmap constructor must create a Bitmap")
+                .set_loader_info(activation.gc(), loader_info);
+
+            let fake_movie = SwfMovie::new(
+                activation.gc(),
+                SwfMovieData::fake_with_compressed_len(
+                    activation.context.root_swf.version(),
+                    loader_url.clone(),
+                    data.len(),
+                ),
+            );
+
+            loader_info.set_loader_stream(
+                LoaderStream::NotYetLoaded(fake_movie, Some(bitmap_dobj), false),
+                activation.gc(),
+            );
+        }
+
+        MovieLoader::movie_loader_progress(handle, activation.context, length, length)?;
+
+        if let MovieLoaderVMData::Avm2 { loader_info, .. } = vm_data {
+            let fake_movie = SwfMovie::new(
+                activation.gc(),
+                SwfMovieData::fake_with_compressed_data(
+                    activation.context.root_swf.version(),
+                    loader_url,
+                    data.to_vec(),
+                ),
+            );
+
+            loader_info.set_loader_stream(
+                LoaderStream::NotYetLoaded(fake_movie, Some(bitmap_dobj), false),
+                activation.gc(),
+            );
+        }
+
+        if from_bytes {
+            // Note - flash player seems to delay this for *two* frames for some reason
+            uc.post_frame_callbacks.push(PostFrameCallback {
+                callback: Box::new(move |uc, bitmap_obj| {
+                    uc.post_frame_callbacks.push(PostFrameCallback {
+                        callback: Box::new(move |uc, bitmap_obj| {
+                            if let Err(e) = MovieLoader::movie_loader_complete(
+                                handle,
+                                uc,
+                                Some(bitmap_obj),
+                                status,
+                                redirected,
+                            ) {
+                                tracing::error!("Error finishing loading of Loader.loadBytes image {bitmap_obj:?}: {e:?}");
+                            }
+                        }),
+                        data: bitmap_obj,
+                    })
+                }),
+                data: bitmap_dobj,
+            });
+        } else {
+            MovieLoader::movie_loader_complete(
+                handle,
+                activation.context,
+                Some(bitmap_dobj),
+                status,
+                redirected,
+            )?;
+        }
+
+        Ok(())
+    }
+
+    /// Finish a load with a picture that the host supplied, for [`crate::scaleform`].
+    fn movie_loader_host_image(
+        handle: LoaderHandle,
+        uc: &mut UpdateContext<'gc>,
+        image: Bitmap<'static>,
+        url: String,
+        loader_url: Option<String>,
+    ) -> Result<(), Error> {
+        if uc.load_manager.load_cancelled_avm1(handle) {
+            return Ok(());
+        }
+        let (width, height) = (image.width(), image.height());
+        let movie = SwfMovieData::from_loaded_image(url, false, 0, width, height);
+        let movie = SwfMovie::new(uc.gc(), movie);
+        let stage_domain = uc.avm2.stage_domain();
+        let Some(loader) = uc.load_manager.get_loader_mut(handle) else {
+            return Err(Error::Cancelled);
+        };
+        loader.loader_status = LoaderStatus::Parsing;
+        loader.movie = Some(movie);
+        let domain = match loader.vm_data {
+            MovieLoaderVMData::Avm2 {
+                loader_info,
+                default_domain,
+                ..
+            } => {
+                loader_info.set_content_type(ContentType::Png);
+                default_domain
+            }
+            MovieLoaderVMData::Avm1 { .. } => stage_domain,
+        };
+        Self::movie_loader_bitmap(handle, uc, image, &[], movie, domain, loader_url, 0, false)
+    }
+
     /// Load data into a movie loader.
     fn movie_loader_data(
         handle: LoaderHandle,
@@ -1874,110 +2062,10 @@ impl<'gc> MovieLoader<'gc> {
                 return Ok(());
             }
             ContentType::Gif | ContentType::Jpeg | ContentType::JpegXr | ContentType::Png => {
-                let mut activation = Avm2Activation::from_nothing(uc);
-
-                let library = activation.context.library.library_for_movie_mut(movie);
-
-                library.set_avm2_domain(domain);
-
-                // This will construct AVM2-side objects even under AVM1, but it doesn't matter,
-                // since Bitmap and BitmapData never have AVM1-side objects.
                 let bitmap = ruffle_render::utils::decode_define_bits_jpeg(data, None, None)?;
-
-                let transparency = bitmap.format().supports_transparency();
-                let bitmapdata = BitmapData::new_with_pixels(
-                    activation.gc(),
-                    bitmap.width(),
-                    bitmap.height(),
-                    transparency,
-                    bitmap.as_colors().map(Color::from).collect(),
-                );
-
-                let bitmapdata_avm2 =
-                    BitmapDataObject::from_bitmap_data(activation.context, bitmapdata);
-
-                let bitmap_avm2 = activation
-                    .avm2()
-                    .classes()
-                    .bitmap
-                    .construct(&mut activation, &[bitmapdata_avm2.into()])
-                    .unwrap()
-                    .as_object()
-                    .unwrap();
-
-                let bitmap_dobj = bitmap_avm2.as_display_object().unwrap();
-
-                if let MovieLoaderVMData::Avm2 { loader_info, .. } = vm_data {
-                    // A loaded image is its own AVM2 root, even when detached.
-                    bitmap_dobj.set_is_root(true);
-                    bitmap_dobj
-                        .as_bitmap()
-                        .expect("Bitmap constructor must create a Bitmap")
-                        .set_loader_info(activation.gc(), loader_info);
-
-                    let fake_movie = SwfMovie::new(
-                        activation.gc(),
-                        SwfMovieData::fake_with_compressed_len(
-                            activation.context.root_swf.version(),
-                            loader_url.clone(),
-                            data.len(),
-                        ),
-                    );
-
-                    loader_info.set_loader_stream(
-                        LoaderStream::NotYetLoaded(fake_movie, Some(bitmap_dobj), false),
-                        activation.gc(),
-                    );
-                }
-
-                MovieLoader::movie_loader_progress(handle, activation.context, length, length)?;
-
-                if let MovieLoaderVMData::Avm2 { loader_info, .. } = vm_data {
-                    let fake_movie = SwfMovie::new(
-                        activation.gc(),
-                        SwfMovieData::fake_with_compressed_data(
-                            activation.context.root_swf.version(),
-                            loader_url,
-                            data.to_vec(),
-                        ),
-                    );
-
-                    loader_info.set_loader_stream(
-                        LoaderStream::NotYetLoaded(fake_movie, Some(bitmap_dobj), false),
-                        activation.gc(),
-                    );
-                }
-
-                if from_bytes {
-                    // Note - flash player seems to delay this for *two* frames for some reason
-                    uc.post_frame_callbacks.push(PostFrameCallback {
-                        callback: Box::new(move |uc, bitmap_obj| {
-                            uc.post_frame_callbacks.push(PostFrameCallback {
-                                callback: Box::new(move |uc, bitmap_obj| {
-                                    if let Err(e) = MovieLoader::movie_loader_complete(
-                                        handle,
-                                        uc,
-                                        Some(bitmap_obj),
-                                        status,
-                                        redirected,
-                                    ) {
-                                        tracing::error!("Error finishing loading of Loader.loadBytes image {bitmap_obj:?}: {e:?}");
-                                    }
-                                }),
-                                data: bitmap_obj,
-                            })
-                        }),
-                        data: bitmap_dobj,
-                    });
-                } else {
-                    MovieLoader::movie_loader_complete(
-                        handle,
-                        activation.context,
-                        Some(bitmap_dobj),
-                        status,
-                        redirected,
-                    )?;
-                }
+                Self::movie_loader_bitmap(
+                    handle, uc, bitmap, data, movie, domain, loader_url, status, redirected,
+                )?;
             }
             ContentType::Unknown => {
                 match vm_data {

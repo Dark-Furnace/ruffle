@@ -690,6 +690,27 @@ impl FormatSpans {
         }
     }
 
+    /// Adds text along with its formatting to the end.
+    pub fn append(&mut self, other: &Self) {
+        self.text.push_str(&other.text);
+        self.spans.extend(other.spans.iter().cloned());
+        self.normalize();
+    }
+
+    /// The font size of the largest text.
+    pub fn largest_font_size(&self) -> f64 {
+        self.spans.iter().map(|s| s.font.size).fold(0.0, f64::max)
+    }
+
+    /// Multiplies the font sizes, and the distances between lines and letters.
+    pub fn scale(&mut self, factor: f64) {
+        for span in &mut self.spans {
+            span.font.size *= factor;
+            span.font.letter_spacing *= factor;
+            span.leading *= factor;
+        }
+    }
+
     /// Construct a format span from its raw parts.
     pub fn from_str_and_spans(text: &WStr, spans: &[TextSpan]) -> Self {
         Self {

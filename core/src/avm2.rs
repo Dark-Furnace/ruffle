@@ -62,6 +62,7 @@ pub mod property;
 mod property_map;
 mod qname;
 mod regexp;
+pub mod scaleform;
 mod scope;
 pub mod script;
 #[cfg(feature = "known_stubs")]
@@ -113,6 +114,9 @@ pub struct Avm2<'gc> {
 
     /// Whether to carry on where Flash Player throws. See [`crate::PlayerBuilder::with_lenient_avm2`].
     pub lenient: bool,
+
+    /// Present if the host asked for Scaleform's behavior. See [`crate::PlayerBuilder::with_scaleform`].
+    pub scaleform: Option<scaleform::Scaleform<'gc>>,
 
     /// Values currently present on the operand stack.
     stack: Stack<'gc>,
@@ -215,6 +219,7 @@ impl<'gc> Avm2<'gc> {
             player_version,
             player_runtime,
             lenient: false,
+            scaleform: None,
             stack: Stack::new(mc),
             scope_stack: Vec::new(),
             call_stack: GcRefLock::new(mc, CallStack::new().into()),
@@ -558,7 +563,13 @@ impl<'gc> Avm2<'gc> {
         }
 
         let num_scripts = abc.scripts.len();
-        let tunit = TranslationUnit::from_abc(abc, domain, name, movie, activation.gc());
+        let replacements = if activation.avm2().scaleform.is_some() {
+            scaleform::replacements(&abc)
+        } else {
+            Default::default()
+        };
+        let tunit =
+            TranslationUnit::from_abc(abc, domain, name, movie, replacements, activation.gc());
         tunit.load_classes(&mut activation)?;
         for i in 0..num_scripts {
             tunit.load_script(i as u32, &mut activation)?;
@@ -587,7 +598,14 @@ impl<'gc> Avm2<'gc> {
         // domain using `activation.domain()`
         activation.set_outer(ScopeChain::new(domain));
 
-        let tunit = TranslationUnit::from_abc(abc, domain, None, movie, activation.gc());
+        let tunit = TranslationUnit::from_abc(
+            abc,
+            domain,
+            None,
+            movie,
+            Default::default(),
+            activation.gc(),
+        );
 
         globals::init_early_classes(&mut activation, tunit).expect("Early classes should load");
 

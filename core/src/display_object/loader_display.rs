@@ -172,7 +172,7 @@ impl<'gc> TInteractiveObject<'gc> for LoaderDisplay<'gc> {
         let mut options = HitTestOptions::SKIP_INVISIBLE;
         options.set(HitTestOptions::SKIP_MASK, self.maskee().is_none());
 
-        if self.visible() {
+        if self.visible() && !self.hit_test_disable() {
             if !self.global_in_scroll_rect(point) {
                 return Avm2MousePick::Miss;
             }

@@ -5,6 +5,7 @@ use crate::avm2::activation::Activation;
 use crate::avm2::events::Event;
 use crate::avm2::object::script_object::ScriptObjectData;
 use crate::avm2::object::{ClassObject, Object, ScriptObject, TObject};
+use crate::avm2::scaleform;
 use crate::avm2::value::Value;
 use crate::context::UpdateContext;
 use crate::display_object::TDisplayObject;
@@ -122,7 +123,7 @@ impl<'gc> EventObject<'gc> {
         let local = target.local_mouse_position(activation.context);
 
         let mouse_event_cls = activation.avm2().classes().mouseevent;
-        Self::from_class_and_args(
+        let event = Self::from_class_and_args(
             activation,
             mouse_event_cls,
             &[
@@ -154,7 +155,8 @@ impl<'gc> EventObject<'gc> {
                 // delta
                 delta.into(),
             ],
-        )
+        );
+        scaleform::extend_mouse_event(activation, event, target, button).unwrap_or(event)
     }
 
     pub fn mouse_event_down(
@@ -285,6 +287,7 @@ impl<'gc> EventObject<'gc> {
         activation: &mut Activation<'_, 'gc>,
         event_type: &str,
         cancelable: bool,
+        target: DisplayObject<'gc>,
         related_object: Option<InteractiveObject<'gc>>,
         key_code: u32,
     ) -> EventObject<'gc> {
@@ -294,7 +297,7 @@ impl<'gc> EventObject<'gc> {
         let none_string = istr!("none");
 
         let focus_event_cls = activation.avm2().classes().focusevent;
-        Self::from_class_and_args(
+        let event = Self::from_class_and_args(
             activation,
             focus_event_cls,
             &[
@@ -308,7 +311,8 @@ impl<'gc> EventObject<'gc> {
                 key_code.into(),
                 none_string.into(), // TODO implement direction
             ],
-        )
+        );
+        scaleform::extend_event(activation, event, target, "FocusEventEx").unwrap_or(event)
     }
 
     pub fn io_error_event(

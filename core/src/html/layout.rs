@@ -851,6 +851,15 @@ impl<'gc> Layout<'gc> {
         self.text_size
     }
 
+    /// The height down to the end of the last line, without the leading that follows it.
+    ///
+    /// Scaleform goes by this height when it fits text into a field. A field of the compass in
+    /// PlanetSide 2 shows that: its one line fits exactly without the leading, and
+    /// the game doesn't make it smaller.
+    pub fn height_without_last_leading(&self) -> Twips {
+        self.lines.last().map_or(Twips::ZERO, LayoutLine::extent_y)
+    }
+
     pub fn lines(&self) -> &Vec<LayoutLine<'gc>> {
         &self.lines
     }

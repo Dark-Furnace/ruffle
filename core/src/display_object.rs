@@ -56,7 +56,7 @@ pub use bitmap::{Bitmap, BitmapClass};
 pub use blend_mode::ExtendedBlendMode;
 #[allow(unused)]
 pub use edit_text::LayoutDebugBoxesFlag;
-pub use edit_text::{AutoSizeMode, EditText, TextSelection};
+pub use edit_text::{AutoSizeMode, EditText, TextAutoSize, TextSelection, VerticalAlign};
 pub use graphic::Graphic;
 pub use interactive::{Avm2MousePick, InteractiveObject, TInteractiveObject};
 pub use loader_display::LoaderDisplay;
@@ -2065,6 +2065,18 @@ pub trait TDisplayObject<'gc>:
     }
 
     #[no_dynamic]
+    fn hit_test_disable(self) -> bool {
+        self.base()
+            .contains_flag(DisplayObjectFlags::HIT_TEST_DISABLE)
+    }
+
+    #[no_dynamic]
+    fn set_hit_test_disable(self, value: bool) {
+        self.base()
+            .set_flag(DisplayObjectFlags::HIT_TEST_DISABLE, value);
+    }
+
+    #[no_dynamic]
     fn scaling_grid(self) -> Rectangle<Twips> {
         self.base().scaling_grid.get()
     }
@@ -2643,7 +2655,8 @@ pub trait TDisplayObject<'gc>:
         options: HitTestOptions,
     ) -> bool {
         // Default to using bounding box.
-        (!options.contains(HitTestOptions::SKIP_INVISIBLE) || self.visible())
+        !self.hit_test_disable()
+            && (!options.contains(HitTestOptions::SKIP_INVISIBLE) || self.visible())
             && self.hit_test_bounds(point)
     }
 
@@ -3039,6 +3052,10 @@ bitflags! {
         /// events before removing it. Removing it again with these methods in
         /// the meantime throws an error.
         const BEING_REMOVED_BY_AVM2   = 1 << 17;
+
+        /// Whether the mouse passes through this object and its children, which Scaleform's
+        /// `InteractiveObjectEx.setHitTestDisable` sets.
+        const HIT_TEST_DISABLE        = 1 << 18;
     }
 }
 

@@ -7,6 +7,7 @@ use crate::avm1::{Activation as Avm1Activation, ActivationIdentifier};
 use crate::avm1::{NativeObject as Avm1NativeObject, Object as Avm1Object};
 use crate::avm2::Activation as Avm2Activation;
 use crate::avm2::object::LoaderStream;
+use crate::avm2::scaleform;
 use crate::avm2::script::Script;
 use crate::avm2::{
     Avm2, ClassObject as Avm2ClassObject, FunctionArgs as Avm2FunctionArgs, LoaderInfoObject,
@@ -38,6 +39,7 @@ use crate::library::MovieLibrary;
 use crate::limits::ExecutionLimit;
 use crate::loader::LoadManager;
 use crate::loader::{self, ContentType};
+use crate::scaleform::{ExternalBitmap, ExternalImage};
 use crate::streams::NetStream;
 use crate::string::{AvmString, SwfStrExt as _, WStr, WString};
 use crate::tag_utils::{self, ControlFlow, Error, SwfMovie, SwfMovieData, SwfSlice, SwfStream};
@@ -54,10 +56,11 @@ use smallvec::SmallVec;
 use std::cell::{Cell, OnceCell, Ref, RefCell, RefMut};
 use std::cmp::max;
 use std::collections::HashMap;
+use std::rc::Rc;
 use swf::extensions::ReadSwfExt;
 use swf::{
     CharacterId, ClipEventFlag, DefineBitsLossless, FontInfoFlag, FrameLabelData, Point, Rectangle,
-    TagCode, Twips, UTF_8,
+    SwfStr, TagCode, Twips, UTF_8,
 };
 
 use super::BitmapClass;
@@ -551,6 +554,7 @@ impl<'gc> MovieClip<'gc> {
                 TagCode::DefineBitsJpeg4 => shared.define_bits_jpeg_3_or_4(context, reader, 4),
                 TagCode::DefineBitsLossless => shared.define_bits_lossless(context, reader, 1),
                 TagCode::DefineBitsLossless2 => shared.define_bits_lossless(context, reader, 2),
+                TagCode::DefineExternalImage2 => shared.define_external_image_2(context, reader),
                 TagCode::DefineButton => shared.define_button_1(context, reader),
                 TagCode::DefineButton2 => shared.define_button_2(context, reader),
                 TagCode::DefineButtonCxform => shared.define_button_cxform(context, reader),
@@ -2736,7 +2740,10 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
         }
 
         if self.movie().is_action_script_3() {
-            let is_playing = self.playing();
+            // A clip still goes to its first frame.
+            let is_playing = self.playing()
+                && (self.current_frame() == 0
+                    || !scaleform::is_advance_suppressed(context, self.into()));
 
             if is_playing {
                 self.run_frame_internal(context, true, true, true);
@@ -2863,6 +2870,11 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
         }
 
         if options.contains(HitTestOptions::SKIP_MASK) && self.maskee().is_some() {
+            return false;
+        }
+
+        // This doesn't keep a clip from masking others.
+        if self.hit_test_disable() && self.maskee().is_none() && self.clip_depth() == 0 {
             return false;
         }
 
@@ -3307,7 +3319,7 @@ impl<'gc> TInteractiveObject<'gc> for MovieClip<'gc> {
             return Avm2MousePick::Miss;
         }
 
-        if self.visible() {
+        if self.visible() && !self.hit_test_disable() {
             let this: InteractiveObject<'gc> = self.into();
             let Some(local_matrix) = self.global_to_local_matrix() else {
                 return Avm2MousePick::Miss;
@@ -3679,6 +3691,33 @@ impl<'gc, 'a> MovieClipShared<'gc> {
         );
         self.library_mut(context)
             .register_character(define_bits_lossless.id, Character::Bitmap(bitmap));
+        Ok(())
+    }
+
+    /// Registers a bitmap whose pixels the host supplies, see [`crate::scaleform`].
+    fn define_external_image_2(
+        &self,
+        context: &mut UpdateContext<'gc>,
+        reader: &mut SwfStream<'a>,
+    ) -> Result<(), Error> {
+        let Some(scaleform) = &context.avm2.scaleform else {
+            return Ok(());
+        };
+        let host = scaleform.host.clone();
+        let image = reader.read_define_external_image_2()?;
+        let name = |name: &SwfStr| name.to_str_lossy(reader.encoding()).into_owned();
+        let bitmap = CompressedBitmap::External(ExternalBitmap {
+            host,
+            image: Rc::new(ExternalImage {
+                file_name: name(image.file_name),
+                export_name: name(image.export_name),
+                width: image.width.into(),
+                height: image.height.into(),
+            }),
+        });
+        let bitmap = Gc::new(context.gc(), BitmapCharacter::new(bitmap));
+        self.library_mut(context)
+            .register_character(image.id, Character::Bitmap(bitmap));
         Ok(())
     }
 

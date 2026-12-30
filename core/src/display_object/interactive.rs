@@ -3,6 +3,7 @@
 use crate::avm1::Avm1;
 use crate::avm1::Value as Avm1Value;
 use crate::avm2::activation::Activation as Avm2Activation;
+use crate::avm2::object::TObject as _;
 use crate::avm2::{Avm2, EventObject as Avm2EventObject, EventObject, Value as Avm2Value};
 use crate::backend::ui::MouseCursor;
 use crate::context::UpdateContext;
@@ -111,6 +112,32 @@ fn dispatch_roll_events<'gc>(
     }
 
     handled
+}
+
+/// The event that Scaleform sends for the right and middle mouse button: the one of the left
+/// button, with an index that tells them apart. `None` unless the movie enabled that.
+///
+/// It is sent before Flash Player's own event for the button, such as `rightClick`.
+fn scaleform_button_event<'gc>(
+    activation: &mut Avm2Activation<'_, 'gc>,
+    target: DisplayObject<'gc>,
+    event: ClipEvent<'gc>,
+) -> Option<Avm2EventObject<'gc>> {
+    activation.context.avm2.scaleform.as_ref()?;
+    let (event_type, button) = match event {
+        ClipEvent::RightPress => (istr!("mouseDown"), MouseButton::Right),
+        ClipEvent::MiddlePress => (istr!("mouseDown"), MouseButton::Middle),
+        ClipEvent::RightMouseUpInside => (istr!("mouseUp"), MouseButton::Right),
+        ClipEvent::MiddleMouseUpInside => (istr!("mouseUp"), MouseButton::Middle),
+        ClipEvent::RightRelease => (istr!("click"), MouseButton::Right),
+        ClipEvent::MiddleRelease => (istr!("click"), MouseButton::Middle),
+        _ => return None,
+    };
+    let event = Avm2EventObject::mouse_event(activation, event_type, target, None, 0, true, button);
+    // Without the class that holds the index, a movie would take this for the left button.
+    let mouse_event = activation.avm2().classes().mouseevent;
+    let is_extended = event.instance_class() != mouse_event.inner_class_definition();
+    is_extended.then_some(event)
 }
 
 bitflags! {
@@ -350,6 +377,11 @@ pub trait TInteractiveObject<'gc>:
         };
 
         let mut activation = Avm2Activation::from_nothing(context);
+
+        if let Some(event) = scaleform_button_event(&mut activation, self.as_displayobject(), event)
+        {
+            Avm2::dispatch_event(activation.context, event, target);
+        }
 
         match event {
             ClipEvent::Press { .. } | ClipEvent::RightPress | ClipEvent::MiddlePress => {
@@ -650,7 +682,8 @@ pub trait TInteractiveObject<'gc>:
         } else if let Some(object) = self_do.object2() {
             let mut activation = Avm2Activation::from_nothing(context);
             let event_name = if focused { "focusIn" } else { "focusOut" };
-            let event = EventObject::focus_event(&mut activation, event_name, false, other, 0);
+            let event =
+                EventObject::focus_event(&mut activation, event_name, false, self_do, other, 0);
             Avm2::dispatch_event(activation.context, event, object.into());
         }
     }

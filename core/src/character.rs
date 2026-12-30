@@ -6,6 +6,7 @@ use crate::display_object::{
     Avm1Button, Avm2Button, BitmapClass, EditText, Graphic, MorphShape, MovieClip, Text, Video,
 };
 use crate::font::Font;
+use crate::scaleform::ExternalBitmap;
 use crate::tag_utils::SwfSlice;
 use gc_arena::barrier::unlock;
 use gc_arena::lock::Lock;
@@ -74,8 +75,15 @@ impl<'gc> BitmapCharacter<'gc> {
         if let Some(handle) = self.handle.get() {
             return Ok(handle.clone());
         }
-        let decoded = self.compressed.decode()?;
-        let new_handle = backend.register_bitmap(decoded)?;
+        let new_handle = if let CompressedBitmap::External(external) = &self.compressed {
+            let handle = backend.register_bitmap(external.picture())?;
+            external
+                .host
+                .external_image_registered(&external.image, &handle);
+            handle
+        } else {
+            backend.register_bitmap(self.compressed.decode()?)?
+        };
         // FIXME - do we ever want to release this handle, to avoid taking up GPU memory?
         self.handle.set(new_handle.clone()).unwrap();
         Ok(new_handle)
@@ -98,6 +106,8 @@ pub enum CompressedBitmap {
         height: u32,
     },
     Lossless(DefineBitsLossless<SwfSlice>),
+    /// A bitmap outside the movie, in one made for Scaleform.
+    External(ExternalBitmap),
 }
 
 impl CompressedBitmap {
@@ -128,6 +138,7 @@ impl CompressedBitmap {
                 width: define_bits_lossless.width.into(),
                 height: define_bits_lossless.height.into(),
             },
+            CompressedBitmap::External(external) => external.size(),
         }
     }
 
@@ -147,6 +158,7 @@ impl CompressedBitmap {
             CompressedBitmap::Lossless(define_bits_lossless) => {
                 ruffle_render::utils::decode_define_bits_lossless(define_bits_lossless)
             }
+            CompressedBitmap::External(external) => Ok(external.scaled_picture()),
         }
     }
 }

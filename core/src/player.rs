@@ -6,6 +6,7 @@ use crate::avm1::Object;
 use crate::avm1::Value;
 use crate::avm1::{Activation, ActivationIdentifier};
 use crate::avm2::object::EventObject as Avm2EventObject;
+use crate::avm2::scaleform::Scaleform;
 use crate::avm2::{
     Activation as Avm2Activation, Avm2, CallStack, OptimizerSettings, SharedObjectObject,
 };
@@ -51,6 +52,7 @@ use crate::loader::{LoadBehavior, LoadManager};
 use crate::local_connection::LocalConnections;
 use crate::net_connection::NetConnections;
 use crate::orphan_manager::OrphanManager;
+use crate::scaleform::ScaleformHost;
 use crate::socket::Sockets;
 use crate::streams::StreamManager;
 use crate::string::{AvmString, AvmStringInterner, StringContext};
@@ -857,8 +859,8 @@ impl Player {
     fn get_context_menu_display_object<'gc>(
         context: &mut UpdateContext<'gc>,
     ) -> Option<DisplayObject<'gc>> {
-        let mut picked_obj =
-            run_mouse_pick(context, false).map(|picked_obj| picked_obj.as_displayobject());
+        let mut picked_obj = run_mouse_pick(context, *context.mouse_position, false)
+            .map(|picked_obj| picked_obj.as_displayobject());
 
         while let Some(display_obj) = picked_obj {
             if let Some(obj) = display_obj.object1() {
@@ -1183,6 +1185,14 @@ impl Player {
                     .map(|o| o.as_displayobject())
                     .unwrap_or_else(|| activation.context.stage.into());
 
+                let keyboard_event = crate::avm2::scaleform::extend_event(
+                    &mut activation,
+                    keyboard_event,
+                    target_object,
+                    "KeyboardEventEx",
+                )
+                .unwrap_or(keyboard_event);
+
                 if target_object.movie().is_action_script_3() {
                     let target = target_object
                         .object2()
@@ -1306,8 +1316,14 @@ impl Player {
                 }
             }
 
+            // A movie made for Scaleform can turn these keys off or on.
+            let scaleform = context.avm2.scaleform.as_ref();
+            let focus_keys = !scaleform.is_some_and(|s| s.disable_focus_keys);
+            let arrow_keys = scaleform.is_some_and(|s| s.always_enable_arrow_keys);
+
             // KeyPress events also take precedence over tabbing.
             if !key_press_handled
+                && focus_keys
                 && let InputEvent::KeyDown {
                     key_code: KeyCode::TAB,
                     ..
@@ -1321,23 +1337,26 @@ impl Player {
             // KeyPress events also take precedence over keyboard navigation.
             // Note that keyboard navigation works only when the highlight is visible.
             if !key_press_handled
-                && context.focus_tracker.highlight().is_visible()
+                && (context.focus_tracker.highlight().is_visible() || arrow_keys)
                 && let Some(focus) = context.focus_tracker.get()
             {
-                if matches!(
-                    &event,
-                    InputEvent::KeyDown {
-                        key_code: KeyCode::ENTER,
-                        ..
-                    } | InputEvent::TextInput { codepoint: ' ' }
-                ) {
+                if context.focus_tracker.highlight().is_visible()
+                    && matches!(
+                        &event,
+                        InputEvent::KeyDown {
+                            key_code: KeyCode::ENTER,
+                            ..
+                        } | InputEvent::TextInput { codepoint: ' ' }
+                    )
+                {
                     // The button/clip is pressed and then immediately released.
                     // We do not have to wait for KeyUp.
                     focus.handle_clip_event(context, ClipEvent::Press { index: 0 });
                     focus.handle_clip_event(context, ClipEvent::Release { index: 0 });
                 }
 
-                if let InputEvent::KeyDown { key_code, .. } = &event
+                if focus_keys
+                    && let InputEvent::KeyDown { key_code, .. } = &event
                     && let Some(direction) = NavigationDirection::from_key_code(*key_code)
                 {
                     let tracker = context.focus_tracker;
@@ -1495,7 +1514,7 @@ impl Player {
                 display_object.set_visible(context, false);
                 // Set `_droptarget` to the object the mouse is hovering over.
                 context.mouse_data.updating_drop_target = true;
-                let drop_target_object = run_mouse_pick(context, false);
+                let drop_target_object = run_mouse_pick(context, *context.mouse_position, false);
                 context.mouse_data.updating_drop_target = false;
                 movie_clip.set_drop_target(
                     context.gc(),
@@ -1527,7 +1546,7 @@ impl Player {
                 && context.mouse_data.hovered.is_some();
 
             let new_over_object = if mouse_in_stage {
-                run_mouse_pick(context, true)
+                run_mouse_pick(context, *context.mouse_position, true)
             } else {
                 None
             };
@@ -2647,6 +2666,7 @@ pub struct PlayerBuilder {
     player_version: Option<u8>,
     player_runtime: PlayerRuntime,
     lenient_avm2: bool,
+    scaleform: Option<Rc<dyn ScaleformHost>>,
     player_mode: PlayerMode,
     platform: EmulatedPlatform,
     tick_mode: TickMode,
@@ -2710,6 +2730,7 @@ impl PlayerBuilder {
             player_version: None,
             player_runtime: PlayerRuntime::default(),
             lenient_avm2: false,
+            scaleform: None,
             player_mode: PlayerMode::default(),
             platform: EmulatedPlatform::default(),
             tick_mode: TickMode::Scheduling,
@@ -2925,6 +2946,16 @@ impl PlayerBuilder {
         self
     }
 
+    /// Plays movies as Scaleform GFx does, the Flash player inside many games.
+    ///
+    /// The host supplies the pictures that such movies keep outside of them. See
+    /// [`crate::scaleform`] for what else changes. Many of these movies need
+    /// [`with_lenient_avm2`](Self::with_lenient_avm2) too.
+    pub fn with_scaleform(mut self, host: Rc<dyn ScaleformHost>) -> Self {
+        self.scaleform = Some(host);
+        self
+    }
+
     /// Configures the player mode (default is `PlayerMode::Release`)
     pub fn with_player_mode(mut self, mode: PlayerMode) -> Self {
         self.player_mode = mode;
@@ -3003,11 +3034,13 @@ impl PlayerBuilder {
         self
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn create_gc_root<'gc>(
         gc_context: &'gc Mutation<'gc>,
         player_version: u8,
         player_runtime: PlayerRuntime,
         lenient_avm2: bool,
+        scaleform: Option<Rc<dyn ScaleformHost>>,
         fullscreen: bool,
         external_interface_provider: Option<Box<dyn ExternalInterfaceProvider>>,
         fs_command_provider: Box<dyn FsCommandProvider>,
@@ -3026,6 +3059,7 @@ impl PlayerBuilder {
         };
 
         avm2.lenient = lenient_avm2;
+        avm2.scaleform = scaleform.map(Scaleform::new);
 
         let fake_movie = SwfMovie::new(gc_context, SwfMovieData::empty(player_version, None));
 
@@ -3182,6 +3216,7 @@ impl PlayerBuilder {
                         player_version,
                         self.player_runtime,
                         self.lenient_avm2,
+                        self.scaleform,
                         self.fullscreen,
                         self.external_interface_provider,
                         self.fs_command_provider,
@@ -3304,15 +3339,17 @@ pub struct DragObject<'gc> {
     pub constraint: Rectangle<Twips>,
 }
 
-fn run_mouse_pick<'gc>(
+/// Finds the object at a position in the window.
+pub(crate) fn run_mouse_pick<'gc>(
     context: &mut UpdateContext<'gc>,
+    point: Point<Twips>,
     require_button_mode: bool,
 ) -> Option<InteractiveObject<'gc>> {
     context.stage.iter_render_list().rev().find_map(|level| {
         level.as_interactive().and_then(|l| {
             if l.as_displayobject().movie().is_action_script_3() {
                 let pick = l
-                    .mouse_pick_avm2(context, *context.mouse_position, require_button_mode)
+                    .mouse_pick_avm2(context, point, require_button_mode)
                     .combine_with_parent(context.stage.into());
 
                 if let Avm2MousePick::Hit(target) = pick {
@@ -3327,7 +3364,7 @@ fn run_mouse_pick<'gc>(
                     None
                 }
             } else {
-                l.mouse_pick_avm1(context, *context.mouse_position, require_button_mode)
+                l.mouse_pick_avm1(context, point, require_button_mode)
             }
         })
     })
