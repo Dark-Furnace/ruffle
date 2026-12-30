@@ -46,6 +46,17 @@ impl ObjectReference {
         Some(Self::new(context, object.into()))
     }
 
+    /// Looks up a public class or other definition of the movie, such as `flash.display.Sprite`.
+    pub fn definition(context: &mut UpdateContext<'_>, name: &str) -> Result<Value, String> {
+        let name = AvmString::new_utf8(context.gc(), name);
+        let mut activation = host_activation(context);
+        let result = activation
+            .domain()
+            .get_defined_value_handling_vector(&mut activation, name)
+            .and_then(|value| Value::from_avm2(&mut activation, value));
+        result.map_err(|e| error_text(&mut activation, e))
+    }
+
     pub(crate) fn fetch<'gc>(&self, context: &UpdateContext<'gc>) -> Object<'gc> {
         *context.dynamic_root.fetch(&self.root)
     }
@@ -102,6 +113,21 @@ impl ObjectReference {
         let mut activation = host_activation(context);
         let result = object
             .call_public_property(name, FunctionArgs::from_slice(&args), &mut activation)
+            .and_then(|value| Value::from_avm2(&mut activation, value));
+        result.map_err(|e| error_text(&mut activation, e))
+    }
+
+    /// Makes an instance of the class that this refers to, as `new` does.
+    pub fn construct(
+        &self,
+        context: &mut UpdateContext<'_>,
+        args: impl IntoIterator<Item = Value>,
+    ) -> Result<Value, String> {
+        let class = Avm2Value::from(self.fetch(context));
+        let args: Vec<_> = args.into_iter().map(|a| a.into_avm2(context)).collect();
+        let mut activation = host_activation(context);
+        let result = class
+            .construct(&mut activation, FunctionArgs::from_slice(&args))
             .and_then(|value| Value::from_avm2(&mut activation, value));
         result.map_err(|e| error_text(&mut activation, e))
     }
