@@ -434,6 +434,11 @@ impl<W: Write> Writer<W> {
             }
 
             Tag::DefineBinaryData(ref binary_data) => self.write_define_binary_data(binary_data)?,
+            Tag::DefineExternalImage2(ref image) => self.write_define_external_image_2(image)?,
+            Tag::ExporterInfo(data) => {
+                self.write_tag_header(TagCode::ExporterInfo, data.len())?;
+                self.output.write_all(data)?;
+            }
 
             Tag::DefineBits { id, jpeg_data } => {
                 self.write_tag_header(TagCode::DefineBits, jpeg_data.len() + 2)?;
@@ -1425,6 +1430,23 @@ impl<W: Write> Writer<W> {
         self.write_u16(binary_data.id)?;
         self.write_u32(0)?; // Reserved
         self.output.write_all(binary_data.data)?;
+        Ok(())
+    }
+
+    fn write_define_external_image_2(&mut self, image: &DefineExternalImage2) -> Result<()> {
+        let names = [image.export_name, image.file_name];
+        let length = names.iter().map(|name| name.len() + 1).sum::<usize>() + 10;
+        self.write_tag_header(TagCode::DefineExternalImage2, length)?;
+        self.write_u32(image.id.into())?;
+        self.write_u16(image.format)?;
+        self.write_u16(image.width)?;
+        self.write_u16(image.height)?;
+        for name in names {
+            let length = u8::try_from(name.len())
+                .map_err(|_| Error::invalid_data("Name of an external image is too long"))?;
+            self.write_u8(length)?;
+            self.output.write_all(name.as_bytes())?;
+        }
         Ok(())
     }
 

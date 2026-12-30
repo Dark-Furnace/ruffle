@@ -523,6 +523,10 @@ pub enum Tag<'a> {
     CsmTextSettings(CsmTextSettings),
     DebugId(DebugId),
     DefineBinaryData(DefineBinaryData<'a>),
+    DefineExternalImage2(DefineExternalImage2<'a>),
+
+    /// The contents of Scaleform's `ExporterInfo`, which players have no use for.
+    ExporterInfo(&'a [u8]),
     DefineBits {
         id: CharacterId,
         jpeg_data: &'a [u8],
@@ -1279,6 +1283,27 @@ bitflags! {
 pub struct DefineBinaryData<'a> {
     pub id: CharacterId,
     pub data: &'a [u8],
+}
+
+/// A bitmap that Scaleform's exporter moved from the movie to a file of its own.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DefineExternalImage2<'a> {
+    /// The bitmap's character. The tag stores it in 32 bits, but the rest of the movie can
+    /// only refer to a character of 16.
+    pub id: CharacterId,
+
+    /// The kind of file. 14 is DDS.
+    pub format: u16,
+
+    /// The size that the bitmap had in the movie, in pixels. The movie draws it in this size,
+    /// whatever the size of the file.
+    pub width: u16,
+    pub height: u16,
+
+    /// The bitmap's linkage name. A program can use it to supply a picture of its own.
+    pub export_name: &'a SwfStr,
+
+    pub file_name: &'a SwfStr,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

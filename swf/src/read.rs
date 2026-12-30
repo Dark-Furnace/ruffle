@@ -161,6 +161,12 @@ pub fn decompress_swf<'a, R: Read + 'a>(mut input: R) -> Result<SwfBuf> {
     // In SWF8+, FileAttributes should be the first tag in the SWF.
     // FileAttributes anywhere else in the SWF are ignored.
     let mut tag = reader.read_raw_tag();
+    if let Ok((tag_code, _)) = &tag
+        && *tag_code == TagCode::ExporterInfo as u16
+    {
+        // Scaleform's exporter puts a record of itself before it.
+        tag = reader.read_raw_tag();
+    }
     let file_attributes = if let Ok((tag_code, tag_reader)) = &mut tag
         && *tag_code == TagCode::FileAttributes as u16
         && let Ok(attributes) = tag_reader.read_file_attributes()
@@ -449,6 +455,10 @@ impl<'a> Reader<'a> {
             TagCode::DefineBinaryData => {
                 Tag::DefineBinaryData(tag_reader.read_define_binary_data()?)
             }
+            TagCode::DefineExternalImage2 => {
+                Tag::DefineExternalImage2(tag_reader.read_define_external_image_2()?)
+            }
+            TagCode::ExporterInfo => Tag::ExporterInfo(tag_reader.read_slice_to_end()),
             TagCode::DefineBits => {
                 let (id, jpeg_data) = tag_reader.read_define_bits()?;
                 Tag::DefineBits { id, jpeg_data }
@@ -1578,6 +1588,19 @@ impl<'a> Reader<'a> {
         Ok(DefineBinaryData { id, data })
     }
 
+    pub fn read_define_external_image_2(&mut self) -> Result<DefineExternalImage2<'a>> {
+        let id = CharacterId::try_from(self.read_u32()?)
+            .map_err(|_| Error::invalid_data("External image has a character ID above 65535"))?;
+        Ok(DefineExternalImage2 {
+            id,
+            format: self.read_u16()?,
+            width: self.read_u16()?,
+            height: self.read_u16()?,
+            export_name: self.read_str_with_len()?,
+            file_name: self.read_str_with_len()?,
+        })
+    }
+
     pub fn read_define_text(&mut self, version: u8) -> Result<Text> {
         let id = self.read_character_id()?;
         let bounds = self.read_rectangle()?;
@@ -1895,6 +1918,42 @@ pub mod tests {
     fn try_read_from_file(path: &str) -> Result<SwfBuf> {
         let data = std::fs::read(path).unwrap();
         decompress_swf(&data[..])
+    }
+
+    /// Scaleform's exporter puts `ExporterInfo` before `FileAttributes`, and `DefineExternalImage2`
+    /// in place of a bitmap.
+    #[test]
+    fn scaleform_tags() {
+        let image = Tag::DefineExternalImage2(DefineExternalImage2 {
+            id: 7,
+            format: 14,
+            width: 40,
+            height: 20,
+            export_name: SwfStr::from_utf8_str("Map"),
+            file_name: SwfStr::from_utf8_str("img7.dds"),
+        });
+        let mut image_bytes = vec![];
+        crate::write::write_tag(&image, 11, &mut image_bytes).unwrap();
+        assert_eq!(
+            image_bytes[2..],
+            *b"\x07\0\0\0\x0e\0\x28\0\x14\0\x03Map\x08img7.dds"
+        );
+
+        // An empty stage at 24 frames per second.
+        let mut data = vec![b'G', b'F', b'X', 11, 0, 0, 0, 0, 0x08, 0, 0, 24, 1, 0];
+        data.extend([0x03, 0xfa, 1, 2, 3]); // ExporterInfo, of three bytes
+        data.extend([0x44, 0x11, 8, 0, 0, 0]); // FileAttributes, with ActionScript 3
+        data.extend(&image_bytes);
+        data.extend([0, 0]);
+        let length = data.len() as u32;
+        data[4..8].copy_from_slice(&length.to_le_bytes());
+        data.extend(*b"left over"); // The exporter also leaves bytes past the length.
+
+        let movie = decompress_swf(&data[..]).unwrap();
+        assert!(movie.header.is_action_script_3());
+        let tags = parse_swf(&movie).unwrap().tags;
+        assert_eq!(tags[0], Tag::ExporterInfo(&[1, 2, 3]));
+        assert_eq!(tags[2..], [image]);
     }
 
     fn read_from_file(path: &str) -> SwfBuf {

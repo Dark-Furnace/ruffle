@@ -86,6 +86,12 @@ pub enum TagCode {
 
     EnableTelemetry = 93,
     PlaceObject4 = 94,
+
+    /// The record that Scaleform's exporter puts before all other tags of a movie.
+    ExporterInfo = 1000,
+
+    /// Scaleform's tag for a bitmap in a file of its own.
+    DefineExternalImage2 = 1009,
 }
 
 impl TagCode {
