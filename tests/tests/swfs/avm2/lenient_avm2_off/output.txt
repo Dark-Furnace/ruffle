@@ -1,0 +1,6 @@
+missing property: ReferenceError #1069
+missing property as a number: ReferenceError #1069
+missing method: ReferenceError #1069
+missing label: ArgumentError #2109
+vector of a later class: TypeError #1034
+wrong class: TypeError #1034

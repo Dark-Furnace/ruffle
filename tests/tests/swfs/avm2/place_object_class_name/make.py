@@ -1,4 +1,4 @@
-"""Builds the movies of the tests place_object_class_name, external_object_references, import_assets/avm2_imports_avm2 and import_assets/avm2_imports_font.
+"""Builds the movies of the tests place_object_class_name, external_object_references, lenient_avm2, lenient_avm2_off, import_assets/avm2_imports_avm2 and import_assets/avm2_imports_font.
 
 Usage: make.py <playerglobal_import.abc from a build of ruffle_core>
 """
@@ -12,6 +12,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 IMPORTS = HERE.parents[1] / 'import_assets/avm2_imports_avm2'
 FONT = HERE.parents[1] / 'import_assets/avm2_imports_font'
 REFERENCES = HERE.parent / 'external_object_references'
+LENIENT = HERE.parent / 'lenient_avm2'
 ASC = HERE.parents[4] / 'tools/asc/asc.jar'
 GLOBALS = pathlib.Path(sys.argv[1]).resolve()
 END, SHOW_FRAME = b'\0\0', b'\x40\0'
@@ -81,10 +82,10 @@ def place_character(depth, character, name):
     return tag(26, struct.pack('<BHH', 0x22, depth, character) + text(name))
 
 
-def movie(path, frames, *tags):
+def movie(path, frames, *tags, version=10):
     header = bytes([0x08, 0]) + struct.pack('<HH', 24 << 8, frames)  # an empty stage of one bit each
     body = header + tag(69, struct.pack('<I', 8)) + b''.join(tags) + END
-    path.write_bytes(b'FWS\x0a' + struct.pack('<I', len(body) + 8) + body)
+    path.write_bytes(b'FWS' + bytes([version]) + struct.pack('<I', len(body) + 8) + body)
 
 
 movie(HERE / 'test.swf', 3,
@@ -104,3 +105,6 @@ movie(FONT / 'test.swf', 1, imports('font.swf'), edit_text(1, 'ImportedFont', 20
       abc(FONT, 'Test'), symbols(Test=0), place_character(1, 1, 'field'), SHOW_FRAME)
 
 movie(REFERENCES / 'test.swf', 1, abc(REFERENCES, 'Slots', 'Test'), symbols(Test=0), SHOW_FRAME)
+
+for folder in LENIENT, HERE.parent / 'lenient_avm2_off':  # the same movie, with and without the option
+    movie(folder / 'test.swf', 1, abc(LENIENT, 'Early'), abc(LENIENT, 'Test', uses=['Early']), symbols(Test=0), SHOW_FRAME, version=12)

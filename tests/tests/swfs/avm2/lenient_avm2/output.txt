@@ -1,0 +1,6 @@
+missing property: undefined
+missing property as a number: true
+missing method: TypeError #1006
+missing label: 1
+vector of a later class: 7
+wrong class: TypeError #1034

@@ -114,6 +114,9 @@ with_video = false
 # The runtime to emulate ("FlashPlayer" or "AIR"). Defaults to "FlashPlayer".
 runtime = "AIR"
 
+# Whether AVM2 carries on in a few cases where Flash Player throws. For movies made for other players.
+lenient_avm2 = false
+
 # The version of the player to emulate. If not set, it uses the newest one ruffle knows about.
 version = 32
 
