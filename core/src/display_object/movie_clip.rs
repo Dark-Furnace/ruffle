@@ -1525,10 +1525,13 @@ impl<'gc> MovieClip<'gc> {
     }
 
     /// Instantiate a given child object on the timeline at a given depth.
+    ///
+    /// The child is the character with the given ID or, without an ID, an instance of
+    /// the AVM2 class that the `PlaceObject` names.
     fn instantiate_child(
         self,
         context: &mut UpdateContext<'gc>,
-        id: CharacterId,
+        id: Option<CharacterId>,
         depth: Depth,
         place_object: &swf::PlaceObject,
     ) -> Option<DisplayObject<'gc>> {
@@ -1538,8 +1541,14 @@ impl<'gc> MovieClip<'gc> {
         }
 
         let movie = self.movie();
-        let library = context.library.library_for_movie_mut(movie);
-        match library.instantiate_by_id(id, context.gc_context) {
+        let child = match id {
+            Some(id) => context
+                .library
+                .library_for_movie_mut(movie)
+                .instantiate_by_id(id, context.gc_context),
+            None => self.instantiate_by_class_name(context, place_object.class_name?),
+        };
+        match child {
             Some(child) => {
                 // Remove previous child from children list,
                 // and add new child onto front of the list.
@@ -1607,10 +1616,90 @@ impl<'gc> MovieClip<'gc> {
                 Some(child)
             }
             None => {
-                tracing::error!("Unable to instantiate display node id {}", id,);
+                match id {
+                    Some(id) => tracing::error!("Unable to instantiate display node id {id}"),
+                    None => tracing::error!(
+                        "Unable to instantiate display node of class {:?}",
+                        place_object.class_name
+                    ),
+                }
                 None
             }
         }
+    }
+
+    /// Instantiates the class that a `PlaceObject3` tag names in place of a character ID.
+    ///
+    /// The class is looked up in the domain of this clip's movie. It may be linked to a
+    /// symbol of any movie that shares the domain, or be a plain subclass of `Sprite`.
+    /// The AVM2 object is constructed later, as for any other timeline child.
+    fn instantiate_by_class_name(
+        self,
+        context: &mut UpdateContext<'gc>,
+        class_name: &swf::SwfStr,
+    ) -> Option<DisplayObject<'gc>> {
+        let movie = self.movie();
+        if !movie.is_action_script_3() {
+            tracing::warn!("PlaceObject by class name in AVM1 movie");
+            return None;
+        }
+
+        let class_name = ruffle_wstr::from_utf8_bytes(class_name.as_bytes());
+        let class_name = AvmString::new(context.gc(), class_name);
+        let domain = context
+            .library
+            .library_for_movie(movie)?
+            .try_avm2_domain()?;
+
+        let mut activation = Avm2Activation::from_nothing(context);
+        let class = match domain.get_defined_value_handling_vector(&mut activation, class_name) {
+            Ok(value) => value.as_object().and_then(|o| o.as_class_object())?,
+            Err(err) => {
+                Avm2::uncaught_error(
+                    &mut activation,
+                    Some(self.into()),
+                    err,
+                    "Error attempting to lookup AVM2 class of PlaceObject",
+                );
+                return None;
+            }
+        };
+        let class_def = class.inner_class_definition();
+        let sprite_def = activation.avm2().class_defs().sprite;
+        let context = activation.context;
+
+        if let Some((movie, id)) = context
+            .library
+            .avm2_class_registry()
+            .class_symbol(class_def)
+        {
+            return context
+                .library
+                .library_for_movie_mut(movie)
+                .instantiate_by_id(id, context.gc_context);
+        }
+
+        let mut ancestor = Some(class_def);
+        while let Some(def) = ancestor {
+            if def == sprite_def {
+                // Not `new_with_avm2`, since there is no AVM2 object yet.
+                let clip = MovieClip::new(movie, context.gc());
+                clip.set_avm2_class(context.gc(), Some(class));
+                return Some(clip.into());
+            }
+            if context
+                .library
+                .avm2_class_registry()
+                .class_symbol(def)
+                .is_some()
+            {
+                // The class of a timeline child is stored with its symbol, so it can't differ from it.
+                tracing::warn!("PlaceObject of a class that inherits its symbol is unsupported");
+                return None;
+            }
+            ancestor = def.super_class();
+        }
+        None
     }
 
     #[cfg(not(feature = "timeline_debug"))]
@@ -1859,7 +1948,17 @@ impl<'gc> MovieClip<'gc> {
                     prev_child.apply_place_object(context, &params.place_object);
                     prev_child.set_place_frame(params.frame);
                 }
-                (PlaceObjectAction::Place(id) | PlaceObjectAction::Replace(id), _, _) => {
+                (
+                    PlaceObjectAction::Place(_)
+                    | PlaceObjectAction::Replace(_)
+                    | PlaceObjectAction::None,
+                    _,
+                    _,
+                ) => {
+                    let id = match params.place_object.action {
+                        PlaceObjectAction::Place(id) | PlaceObjectAction::Replace(id) => Some(id),
+                        _ => None,
+                    };
                     if let Some(child) =
                         clip.instantiate_child(context, id, params.depth(), &params.place_object)
                     {
@@ -4453,7 +4552,7 @@ impl<'gc, 'a> MovieClip<'gc> {
         use swf::PlaceObjectAction;
         match place_object.action {
             PlaceObjectAction::Place(id) => {
-                self.instantiate_child(context, id, place_object.depth.into(), &place_object);
+                self.instantiate_child(context, Some(id), place_object.depth.into(), &place_object);
             }
             PlaceObjectAction::Replace(id) => {
                 if let Some(child) = self.child_by_depth(place_object.depth.into()) {
@@ -4467,8 +4566,10 @@ impl<'gc, 'a> MovieClip<'gc> {
                     child.apply_place_object(context, &place_object);
                 }
             }
-            // Rejected by `read_place_object`.
-            PlaceObjectAction::None => {}
+            // Places by class name, or `read_place_object` would have rejected it.
+            PlaceObjectAction::None => {
+                self.instantiate_child(context, None, place_object.depth.into(), &place_object);
+            }
         }
 
         Ok(())
@@ -4811,7 +4912,7 @@ fn read_place_object<'a>(
     } else {
         reader.read_place_object_2_or_3(version)
     }?;
-    if place_object.action == swf::PlaceObjectAction::None {
+    if place_object.action == swf::PlaceObjectAction::None && place_object.class_name.is_none() {
         // TODO How does Flash handle this?
         // Quick testing shows that it's either ignored or the movie is halted
         // depending on whether the depth is occupied. It appears that a warning
@@ -4830,7 +4931,12 @@ impl<'a> GotoPlaceObject<'a> {
         tag_start: u64,
         version: u8,
     ) -> Self {
-        if is_rewind && let swf::PlaceObjectAction::Place(_) = place_object.action {
+        if is_rewind
+            && matches!(
+                place_object.action,
+                swf::PlaceObjectAction::Place(_) | swf::PlaceObjectAction::None
+            )
+        {
             place_object.matrix.get_or_insert_default();
             place_object.color_transform.get_or_insert_default();
             place_object.ratio.get_or_insert_default();
@@ -4869,6 +4975,7 @@ impl<'a> GotoPlaceObject<'a> {
             }
             (_, new) => {
                 cur_place.action = new;
+                cur_place.class_name = next_place.class_name;
                 self.frame = next.frame;
             }
         };
