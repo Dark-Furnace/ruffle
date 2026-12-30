@@ -8,7 +8,7 @@
 //! controller here, number 0, in focus group 0.
 //!
 //! Reference: "ActionScript 3 Extensions Reference" in Autodesk's
-//! [Scaleform Help](https://help.autodesk.com/cloudhelp/ENU/Scaleform-Help/).
+//! [Scaleform Help](https://help.autodesk.com/cloudhelp/ENU/Scaleform-Help/scaleform_help/as3_reference.html).
 
 use crate::avm2::method::NativeMethodImpl;
 use crate::avm2::object::{EventObject, TObject as _};

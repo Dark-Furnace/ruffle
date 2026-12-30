@@ -13,7 +13,7 @@
 //!
 //! A program that embeds Ruffle turns this on with [`PlayerBuilder::with_scaleform`], and
 //! supplies the pictures. The behavior follows Autodesk's documentation, "Scaleform Help":
-//! <https://help.autodesk.com/cloudhelp/ENU/Scaleform-Help/>.
+//! <https://help.autodesk.com/cloudhelp/ENU/Scaleform-Help/scaleform_help/as3_reference.html>.
 //!
 //! [`PlayerBuilder::with_scaleform`]: crate::PlayerBuilder::with_scaleform
 
