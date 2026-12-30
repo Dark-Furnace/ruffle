@@ -1,0 +1,4 @@
+# The output is what the ActionScript implies. It has not been compared with Flash Player.
+# ../../avm2/place_object_class_name/make.py builds the movies. Without the font, the width is 0.
+# Actual importing is part of preloading; that's not included in this count
+num_ticks = 1

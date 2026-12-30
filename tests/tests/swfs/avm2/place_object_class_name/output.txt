@@ -1,0 +1,13 @@
+Linked: name linked, parent [object Test]
+Plain: name plain, parent [object Test]
+Test: linked [object Linked], plain [object Plain]
+linked has 3 frames, x 0
+children 2
+frame 1: linked [object Linked], plain [object Plain]
+frame 2: plain [object Plain]
+Plain: name other, parent [object Test]
+frame 3: plain [object Plain], other [object Plain]
+Linked: name linked, parent [object Test]
+back to 1: linked [object Linked], plain [object Plain]
+Plain: name other, parent [object Test]
+on to 3: plain [object Plain], other [object Plain]
