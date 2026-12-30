@@ -1,4 +1,4 @@
-use crate::backends::{FontRendererKind, TestAudioBackend};
+use crate::backends::{FontRendererKind, TestAudioBackend, TestScaleformHost};
 use crate::environment::{Environment, RenderInterface};
 use crate::options::RenderOptions;
 use ruffle_core::config::NetworkingAccessMode;
@@ -6,6 +6,7 @@ use ruffle_core::tag_utils::SwfMovieData;
 use ruffle_core::{EmulatedPlatform, PlayerBuilder, PlayerMode, PlayerRuntime};
 use ruffle_render::backend::{RenderBackend, ViewportDimensions};
 use serde::Deserialize;
+use std::rc::Rc;
 use std::time::Duration;
 
 #[derive(Clone, Deserialize, Default)]
@@ -18,6 +19,7 @@ pub struct PlayerOptions {
     with_video: bool,
     runtime: PlayerRuntime,
     lenient_avm2: bool,
+    scaleform: bool,
     version: Option<u8>,
     mode: Option<PlayerMode>,
     platform: Option<EmulatedPlatform>,
@@ -48,6 +50,10 @@ impl PlayerOptions {
             // Assume flashplayerdebugger is used in tests
             .with_player_mode(self.mode.unwrap_or(PlayerMode::Debug))
             .with_default_font(self.with_default_font);
+
+        if self.scaleform {
+            player_builder = player_builder.with_scaleform(Rc::new(TestScaleformHost));
+        }
 
         // An unset platform means it's unknown, so keep the player's default.
         if let Some(platform) = self.platform {

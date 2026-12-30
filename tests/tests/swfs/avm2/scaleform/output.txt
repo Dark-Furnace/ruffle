@@ -1,0 +1,65 @@
+isScaleform true numControllers 1
+a method that isn't replaced 9
+bitmap of another size 4 2 ffff0000 ff00ff00
+bitmap without a file 4 2 0 0
+before 120 x 20 size 20 none
+shrink 96 x 16 size 20 shrink
+shrink doesn't enlarge 20 x 20 size 20 shrink
+fit, already full 20 x 20 size 20 fit
+fit 40 x 40 size 20 fit
+not below 5 points 150 x 5 size 20 fit
+none 600 x 20 size 20 none
+wrapped 30 x 80 size 20 none
+wrapped, shrink 40 x 27 size 20 shrink
+leading, just fits 10 x 23 size 20 shrink
+leading, too low 10 x 22 size 20 shrink
+vertical align bottom line at 17, 27, 37, 47: 0 0 0 1
+vertical align center line at 17, 27, 37, 47: 0 0 1 1
+vertical align top line at 17, 27, 37, 47: 0 1 1 1
+vertical align none line at 17, 27, 37, 47: 0 1 1 1
+vertical auto size top 0 24
+vertical auto size center 20 24
+vertical auto size bottom 40 24
+append AAAA
+0 false
+1 false
+2 true
+3 false
+at the inner box inner
+with that off second
+its flag true hit false
+with its parent off null
+at the first box first
+find tab first
+focus true true
+find tab second
+find shifttab null
+find shifttab inner
+find right second
+find left null
+find left second
+find tab inner
+modal clip true
+find tab inner
+moved to second
+groups 1 0
+noInvisibleAdvance true
+img://picture?id=5 8 4 ffff0000 ff00ff00
+img://missing failed
+focus inner from first extended true
+mouseDown at inner 5 6 bubbles true button 0
+mouseUp at inner 5 6 bubbles true button 0
+click at inner 5 6 bubbles true button 0
+mouseDown at inner 5 6 bubbles true button 1
+mouseUp at inner 5 6 bubbles true button 1
+click at inner 5 6 bubbles true button 1
+rightClick at inner 5 6 bubbles true button 1
+mouseDown at inner 5 6 bubbles true button 2
+mouseUp at inner 5 6 bubbles true button 2
+click at inner 5 6 bubbles true button 2
+middleClick at inner 5 6 bubbles true button 2
+key 9 extended true focus inner
+key 65 extended true focus inner
+key 9 extended true focus inner
+focus first from inner extended true
+the invisible clip moved on: false the other one: true

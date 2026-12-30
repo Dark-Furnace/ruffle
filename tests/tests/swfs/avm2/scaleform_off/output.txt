@@ -1,0 +1,60 @@
+TypeError: Error #2023: Class Picture$ must inherit from Sprite to link to the root.
+TypeError: Error #2023: Class Missing$ must inherit from Sprite to link to the root.
+isScaleform false numControllers 7
+a method that isn't replaced 9
+bitmap of another size 1 1 ffffffff ffffffff
+bitmap without a file 1 1 ffffffff ffffffff
+before 120 x 20 size 20 stub
+shrink 120 x 20 size 20 stub
+shrink doesn't enlarge 20 x 20 size 20 stub
+fit, already full 20 x 20 size 20 stub
+fit 20 x 20 size 20 stub
+not below 5 points 600 x 20 size 20 stub
+none 600 x 20 size 20 stub
+wrapped 30 x 80 size 20 stub
+wrapped, shrink 30 x 80 size 20 stub
+leading, just fits 10 x 23 size 20 stub
+leading, too low 10 x 23 size 20 stub
+vertical align stub line at 17, 27, 37, 47: 0 1 1 1
+vertical align stub line at 17, 27, 37, 47: 0 1 1 1
+vertical align stub line at 17, 27, 37, 47: 0 1 1 1
+vertical align stub line at 17, 27, 37, 47: 0 1 1 1
+vertical auto size stub 0 64
+vertical auto size stub 0 64
+vertical auto size stub 0 64
+append AA
+0 false
+1 false
+at the inner box null
+with that off null
+its flag false hit true
+with its parent off null
+at the first box null
+find tab null
+focus false false
+find tab null
+find shifttab null
+find shifttab null
+find right null
+find left null
+find left null
+find tab null
+modal clip false
+find tab null
+moved to null
+groups 7 7
+noInvisibleAdvance false
+img://picture?id=5 failed
+img://missing failed
+focus inner from first extended false
+mouseDown at inner 5 6 bubbles true not extended
+mouseUp at inner 5 6 bubbles true not extended
+click at inner 5 6 bubbles true not extended
+rightClick at inner 5 6 bubbles true not extended
+middleClick at inner 5 6 bubbles true not extended
+key 9 extended false focus inner
+focus first from inner extended false
+key 65 extended false focus first
+key 9 extended false focus first
+focus second from first extended false
+the invisible clip moved on: true the other one: true

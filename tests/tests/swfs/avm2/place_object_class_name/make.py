@@ -1,4 +1,4 @@
-"""Builds the movies of the tests place_object_class_name, external_object_references, lenient_avm2, lenient_avm2_off, import_assets/avm2_imports_avm2 and import_assets/avm2_imports_font.
+"""Builds the movies of the tests place_object_class_name, external_object_references, lenient_avm2, lenient_avm2_off, scaleform, scaleform_off, import_assets/avm2_imports_avm2 and import_assets/avm2_imports_font.
 
 Usage: make.py <playerglobal_import.abc from a build of ruffle_core>
 """
@@ -13,6 +13,7 @@ IMPORTS = HERE.parents[1] / 'import_assets/avm2_imports_avm2'
 FONT = HERE.parents[1] / 'import_assets/avm2_imports_font'
 REFERENCES = HERE.parent / 'external_object_references'
 LENIENT = HERE.parent / 'lenient_avm2'
+SCALEFORM = HERE.parent / 'scaleform'
 ASC = HERE.parents[4] / 'tools/asc/asc.jar'
 GLOBALS = pathlib.Path(sys.argv[1]).resolve()
 END, SHOW_FRAME = b'\0\0', b'\x40\0'
@@ -69,10 +70,14 @@ def font(character, name):
     return tag(75, struct.pack('<HBBB', character, 0x84, 0, len(name)) + name.encode() + glyphs + b'A\0' + layout)
 
 
+def rectangle(width, height):
+    bits = format(15, '05b') + ''.join(format(v * 20, '015b') for v in (0, width, 0, height))
+    return int(bits + '0' * (-len(bits) % 8), 2).to_bytes((len(bits) + 7) // 8, 'big')
+
+
 def edit_text(character, font_class, size, content):
     """DefineEditText of 200 x 50 pixels with a font class, embedded fonts and an initial text."""
-    bits = format(15, '05b') + ''.join(format(v * 20, '015b') for v in (0, 200, 0, 50))
-    bounds = int(bits + '0' * (-len(bits) % 8), 2).to_bytes((len(bits) + 7) // 8, 'big')
+    bounds = rectangle(200, 50)
     flags = 1 << 15 | 1 << 8 | 1 << 7
     return tag(37, struct.pack('<H', character) + bounds + struct.pack('<H', flags) + text(font_class)
                + struct.pack('<H', size * 20) + text('') + text(content))
@@ -82,10 +87,22 @@ def place_character(depth, character, name):
     return tag(26, struct.pack('<BHH', 0x22, depth, character) + text(name))
 
 
+def external_image(character, width, height, file):
+    """Scaleform's DefineExternalImage2 for a DDS file."""
+    return tag(1009, struct.pack('<IHHH', character, 14, width, height) + b'\0' + bytes([len(file)]) + file.encode())
+
+
 def movie(path, frames, *tags, version=10):
     header = bytes([0x08, 0]) + struct.pack('<HH', 24 << 8, frames)  # an empty stage of one bit each
     body = header + tag(69, struct.pack('<I', 8)) + b''.join(tags) + END
     path.write_bytes(b'FWS' + bytes([version]) + struct.pack('<I', len(body) + 8) + body)
+
+
+def scaleform_movie(path, frames, *tags):
+    """A movie as Scaleform's exporter writes it: its record of itself comes first, and a few bytes follow the end."""
+    header = rectangle(200, 100) + struct.pack('<HH', 24 << 8, frames)
+    body = header + tag(1000, struct.pack('<H', 0x401)) + tag(69, struct.pack('<I', 8)) + b''.join(tags) + END
+    path.write_bytes(b'GFX\x0b' + struct.pack('<I', len(body) + 8) + body + b'left over')
 
 
 movie(HERE / 'test.swf', 3,
@@ -108,3 +125,10 @@ movie(REFERENCES / 'test.swf', 1, abc(REFERENCES, 'Slots', 'Test'), symbols(Test
 
 for folder in LENIENT, HERE.parent / 'lenient_avm2_off':  # the same movie, with and without the option
     movie(folder / 'test.swf', 1, abc(LENIENT, 'Early'), abc(LENIENT, 'Test', uses=['Early']), symbols(Test=0), SHOW_FRAME, version=12)
+
+EXTENSIONS = ['Extensions', 'FocusManager', 'InteractiveObjectEx', 'TextFieldEx', 'MouseEventEx', 'KeyboardEventEx', 'FocusEventEx']
+for folder in SCALEFORM, HERE.parent / 'scaleform_off':
+    scaleform_movie(folder / 'test.swf', 1, external_image(1, 4, 2, 'picture.dds'), external_image(2, 4, 2, 'missing.dds'),
+                    font(3, 'Synthetic'), sprite(4, 9), abc(SCALEFORM, *EXTENSIONS),
+                    abc(SCALEFORM, 'Picture', 'Missing', 'Test', uses=EXTENSIONS), symbols(Picture=1, Missing=2, Test=0),
+                    place_character(1, 4, 'hidden'), place_character(2, 4, 'shown'), SHOW_FRAME)
